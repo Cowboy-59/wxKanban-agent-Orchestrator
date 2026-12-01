@@ -1,39 +1,26 @@
-# OpenViking service (optional) for Decision Memory
+# Ask Gate search status
+
+The Ask Gate's semantic backend is the **Project Reference index** (`_wxAI/ref`, SPEC-162
+FR-014). The separate OpenViking service it used before is retired (SCOPE-142 Amendment C): there
+is nothing to install, start or keep running.
 
 Plainly:
 
-- OpenViking is licensed AGPLv3. It runs here as a **separate service**. It is **never bundled**
-  in the kit, and **nothing from OpenViking is copied** into this repo. The kit only calls its
-  HTTP API from `../openviking.mjs`.
-- Install is **Docker-first**. Native Windows install is **unconfirmed**.
-- It is optional. If it is down or slower than 2 seconds, the gate searches the ledger file
-  instead and says so.
-- Only ledger entries and approved patterns are indexed. Never code, never contact details.
-- One namespace per repo plus one `global` namespace.
-- The API key lives in `~/.wxai/openviking.key` (outside every repo) and is never printed.
+- The gate searches the Decision Ledger through the reference index first (`../ref-backend.mjs`).
+  The ledger is read fresh on every question, so a decision recorded a second ago is found.
+- When the project has vectors, a near match by meaning shows as **context**. It never answers
+  on its own. Answers come from the keyword score and the match threshold (default 0.5,
+  `decisions/settings.yaml` `gate.matchThreshold`).
+- Without vectors the answer is **keyword-only**, and the health line says so.
+- When the reference library is missing, or does not answer inside the budget, the gate uses
+  **file search** over the same ledger, and the health line says so.
+- The ledger stays the only source of answers. Every hit is re-checked against the real ledger.
 
-Scripts (nothing here runs by itself):
+Script (nothing here runs by itself):
 
 | Script | What it does |
 |---|---|
-| `install-openviking.mjs` | Dry run by default: prints the exact `docker` commands. `--yes` performs them. Refuses without Docker. |
-| `start-openviking.mjs` | Starts the container through a detached launcher. `--dry-run` prints only. |
-| `status.mjs` | Prints up or down and the latency in ms. |
+| `status.mjs` | Prints which search the gate uses (reference index, hybrid or keyword-only, or file search), the number of ledger entries indexed and the vectors cached. Reads files only. Exit 0 when the reference index is usable, 1 on file search. `--json` for the raw values. |
 
-Several details of the OpenViking API are unverified (auth header, namespace field, inline text,
-hit shape). They are isolated in the `ADAPTER` table at the top of `../openviking.mjs`.
-
-## Image and storage
-
-- Default image is the pinned `ghcr.io/volcengine/openviking:v0.4.18` (never :latest or :main).
-  That tag came from a Sealos template and **must be confirmed**. Override with `--image` or
-  `OPENVIKING_IMAGE`.
-- The add call takes a path or URL, not inline text. Each entry is written as a small .md file
-  (title = id) under `~/.wxai/openviking-staging/<namespace>/`, mounted read-only at `/staging`
-  in the container, and added by path.
-- Auth is `Authorization: Bearer <key>` plus an optional `X-OpenViking-Agent`.
-
-## Still unverified
-
-The search response shape, namespace creation and the `namespace` request field, the in-container
-data path and key variable name, and the whole add-by-path flow against a running service.
+The threshold was re-tuned for the reference index. The run and its numbers are recorded in
+`specs/162-project-reference/askgate-threshold-tuning.md`.

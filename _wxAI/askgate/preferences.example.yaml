@@ -1,0 +1,30 @@
+# Owner decision preferences (SPEC-164). The kit ships this file EMPTY: it never carries anyone's rules.
+#
+# Your real preferences live in your home folder, ~/.wxai/preferences.yaml, shared by every project on
+# this machine. They are written only through the owner path, never by hand and never by an agent:
+#   node _wxAI/askgate/prefs.mjs add --file <rule.json> --approved-by <you>
+#   node _wxAI/askgate/prefs.mjs promote --kind <slug> --approved-by <you>   (after 3 identical answers)
+#   node _wxAI/askgate/prefs.mjs revoke <P-id> --approved-by <you>
+#   node _wxAI/askgate/prefs.mjs list
+#
+# Preferences do nothing until decisions/settings.yaml turns them on:
+#   preferences:
+#     mode: off       # default: the Ask Gate never reads preferences
+#     mode: observe   # log what a preference would have answered, answer nothing
+#     mode: enforce   # a matching preference answers the question
+#
+# A hard stop (data loss, destructive DDL, push or deploy, secrets), a never-auto rule and any
+# classifier blocker always reach you, whatever the mode.
+#
+# One entry looks like this (shown as a comment; this file holds no entries):
+#   - id: P-0001
+#     kind: go-with-recommendation
+#     pattern: "recommend"
+#     answer: "as recommended"
+#     confidence: high
+#     neverAuto: false
+#     source: "answer history: 3 identical answers"
+#     count: 3
+#     approvedBy: "owner"
+#     date: 2026-11-30
+#     revoked: false

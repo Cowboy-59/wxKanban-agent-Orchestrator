@@ -189,6 +189,9 @@ async function main(): Promise<void> {
     // [SCOPE 148 / T012] The config, not just the connect-time token: the bridge outlives the
     // short-lived token above, so its holder renews through this config (FR-016).
     projectAgentConfig: paCfg,
+    // [SCOPE 163 / T009] Sharing off means no room summary and no question push for K.A.I.N. (FR-008);
+    // the same switch the heartbeat below reads.
+    shareStatus: process.env.WXKANBAN_SHARE_STATUS !== "0",
   });
   // MODIFIED-BY: [SCOPE 155 / T004] — the heartbeat now also carries sharing/summary/lastEntry/blockers/waitingQuestion (FR-105)
   // `WXKANBAN_SHARE_STATUS` is threaded from the VS Code extension's `wxkanban.projectAgent.shareStatus`

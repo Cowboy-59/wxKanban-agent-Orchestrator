@@ -20,15 +20,14 @@
 // observe/enforce needs no reinstall (FR-013).
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { explain } from './classify.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-// The whole decision has 2 s (SC-4). The memory service gets 1.5 s of it, so a service that never
-// replies still leaves time for node to start and the file search to answer (measured: a 2000 ms
-// service budget made a black-holed service take 2.1-2.7 s per decision).
+// The whole decision has 2 s (SC-4). The semantic backend (the reference index, SPEC-162) gets
+// 1.5 s of it, so a backend that never replies still leaves time for node to start and the file
+// search to answer (measured: a 2000 ms budget made a black-holed service take 2.1-2.7 s).
 export const DECISION_BUDGET_MS = 2000;
 export const BUDGET_MS = 1500;
 export const ASSUMPTIONS_REL = join('decisions', 'assumptions.yaml');
@@ -77,23 +76,23 @@ async function importLocal(name) {
 // [SCOPE 142 / T008] END
 
 /**
- * The search backends in the order search() tries them. OpenViking is registered only when the
- * developer has configured it (OPENVIKING_URL, or a key in ~/.wxai/openviking.key); otherwise the
- * file backend alone is used and the status line says the service is not installed.
+ * The search backends in the order search() tries them: the Project Reference index (SPEC-162
+ * FR-014) when `_wxAI/ref` is installed, then file search. Without the reference library the file
+ * backend alone is used and the status line says the index is not installed.
  */
 // [SCOPE 142 / T008] BEGIN — Ask Gate PreToolUse hook on AskUserQuestion, installed besi…
-export async function defaultBackends(root, { env = process.env, home = homedir() } = {}) {
+// MODIFIED-BY: [SCOPE 162 / T016] — the reference index replaces the retired OpenViking service
+export async function defaultBackends() {
 // [SCOPE 142 / T008] END
+  try {
+    const ref = await importLocal('ref-backend.mjs');
+    if (typeof ref?.refBackends === 'function') return await ref.refBackends();
+  } catch {
+    // a broken reference module leaves file search
+  }
   const file = await importLocal('file.mjs');
   const fileBackend = file?.fileBackend ?? file?.default ?? null;
-  const list = [];
-  const configured = Boolean(env.OPENVIKING_URL) || existsSync(join(home, '.wxai', 'openviking.key'));
-  if (configured) {
-    const ov = await importLocal('openviking.mjs');
-    if (typeof ov?.createOpenVikingBackend === 'function') list.push(ov.createOpenVikingBackend({ root }));
-  }
-  if (fileBackend) list.push(fileBackend);
-  return list;
+  return fileBackend ? [fileBackend] : [];
 }
 
 // [SCOPE 142 / T008] BEGIN — Ask Gate PreToolUse hook on AskUserQuestion, installed besi…
@@ -151,12 +150,15 @@ export async function searchWithinBudget(question, { search, root, mainRepoRoot,
 
 /** The one-line health status (US6, FR-017). */
 // [SCOPE 142 / T008] BEGIN — Ask Gate PreToolUse hook on AskUserQuestion, installed besi…
+// MODIFIED-BY: [SCOPE 162 / T016] — the health line names the reference index; a keyword-only answer says so
 export function statusLine(searches, mode) {
   const list = searches.filter(Boolean);
   let health;
-  if (list.some((s) => s.fellBack)) health = 'memory service down (file fallback)';
-  else if (list.some((s) => s.serviceRegistered && s.backend !== 'file')) health = 'memory service up';
-  else health = 'memory service not installed (file search)';
+  if (list.some((s) => s.fellBack)) health = 'reference index down (file fallback)';
+  else if (list.some((s) => s.serviceRegistered && s.backend !== 'file')) {
+    const keywordOnly = list.some((s) => typeof s.indexMode === 'string' && s.indexMode.startsWith('keyword-only'));
+    health = keywordOnly ? 'reference index up (keyword-only)' : 'reference index up';
+  } else health = 'reference index not installed (file search)';
   return `Ask Gate: ${health} [${mode}]`;
 }
 // [SCOPE 142 / T008] END
@@ -259,6 +261,10 @@ export async function searchCandidates(text, others, opts) {
  */
 // [SCOPE 142 / T008] BEGIN — Ask Gate PreToolUse hook on AskUserQuestion, installed besi…
 // MODIFIED-BY: [SCOPE 142 / T009] — ctx.assume: false holds an uncovered question for the person present
+// MODIFIED-BY: [SCOPE 162 / T016] — default match threshold re-tuned to 0.5 (askgate-threshold-tuning.md)
+// [SCOPE 164 / T003] MODIFIED-BY — preferences tier between the repo ledger and the assumption default (FR-001)
+// [SCOPE 164 / T004] MODIFIED-BY — a hard stop, never-auto rule or hard-reason blocker is never answered by a preference; approval/'unsure' only may be (FR-002, DQ-02)
+// [SCOPE 164 / T007] MODIFIED-BY — gate-log line carries kind and preference id; outcome assumed:pref-NNNN (FR-009)
 export async function runGate(items, ctx = {}) {
 // [SCOPE 142 / T008] END
   const root = resolve(ctx.root ?? process.cwd());
@@ -266,7 +272,7 @@ export async function runGate(items, ctx = {}) {
   const deps = await loadDeps(ctx.deps ?? {});
   const settings = deps.readSettings(main);
   const mode = settings?.gate?.mode === 'enforce' ? 'enforce' : 'observe';
-  const threshold = typeof settings?.gate?.matchThreshold === 'number' ? settings.gate.matchThreshold : 0.75;
+  const threshold = typeof settings?.gate?.matchThreshold === 'number' ? settings.gate.matchThreshold : 0.5;
   const backends = deps.backends ?? (await defaultBackends(main));
   const now = ctx.now ?? (() => new Date().toISOString());
   const session = ctx.session ?? null;
@@ -303,12 +309,15 @@ export async function runGate(items, ctx = {}) {
     });
   }
 
+  // Preferences tier (SPEC-164): only for questions the repo ledger did not answer.
+  const prefMode = await applyPreferenceTier(results, { settings, deps, mode, prefsHome: ctx.prefsHome });
+
   const status = statusLine(results.map((r) => r.search), mode);
   const write = (r, outcome, reason, extra = {}) => {
     r.outcome = { outcome, class: r.class, ledgerId: r.ledgerId, score: r.score, reason };
     const event = {
       time: now(), session, intercept, question: r.text, outcome, class: r.class, ledgerId: r.ledgerId, score: r.score,
-      wouldHaveAnswered: Boolean(r.ledgerId), mode, ...extra,
+      wouldHaveAnswered: Boolean(r.ledgerId), mode, ...(r.prefLog ?? {}), ...extra,
     };
     if (r.item?.detectedBy) event.detectedBy = r.item.detectedBy;
     deps.logOutcome(main, event);
@@ -320,11 +329,15 @@ export async function runGate(items, ctx = {}) {
     return { mode, decision: 'let-through', reason: null, status, results };
   }
 
+  // A preference answer is the owner's own answer. It never comes for a hard reason: prefs.mjs
+  // answers a blocker only when its sole reasons are approval/'unsure' (FR-002, DQ-02).
+  const prefAnswers = (r) => prefMode === 'enforce' && Boolean(r.pref?.answer);
   // Enforce. Blockers first: they decide whether the call stops or reaches the developer.
-  const blockers = results.filter((r) => r.class === 'blocker');
+  const blockers = results.filter((r) => r.class === 'blocker' && !prefAnswers(r));
   // ctx.assume === false (the Stop hook when a person is present): an uncovered question is not
   // assumed; it reaches that person. Only a ledger answer stops it (FR-006).
-  const held = ctx.assume === false ? results.filter((r) => r.class === 'assumption') : [];
+  // A preference answer is not held for the person present.
+  const held = ctx.assume === false ? results.filter((r) => r.class === 'assumption' && !prefAnswers(r)) : [];
   let parked = false;
   for (const r of blockers) {
     let routed = null;
@@ -348,7 +361,7 @@ export async function runGate(items, ctx = {}) {
 
   const stop = (blockers.length === 0 || parked) && held.length === 0;
   for (const r of results) {
-    if (r.class === 'blocker') continue;
+    if (r.class === 'blocker' && !prefAnswers(r)) continue;
     if (!stop) {
       const why = held.includes(r) ? 'not assumed: a person is present to answer' : 'asked anyway: a question in the same call needs the developer';
       write(r, 'passed-through', r.ledgerId ? `${why} (${r.ledgerId} answers this one)` : why);
@@ -356,6 +369,9 @@ export async function runGate(items, ctx = {}) {
     }
     if (r.ledgerId) {
       write(r, 'answered', `answered from ${r.ledgerId}`);
+    } else if (prefAnswers(r)) {
+      r.defaultChosen = r.pref.answer;
+      write(r, r.pref.outcome, `answered by owner preference ${r.pref.prefId}`);
     } else {
       r.defaultChosen = defaultOption(r.item?.options) ?? 'not stated: the agent states the default it chose in its next message';
       write(r, 'assumed', 'assumption: most reasonable default');
@@ -370,6 +386,53 @@ export async function runGate(items, ctx = {}) {
   if (!stop) return { mode, decision: 'let-through', reason: null, status, results, note: letThroughNote(results) };
   return { mode, decision: 'stop', reason: stopReason(results), status, results };
 }
+
+/**
+ * The preferences tier (SPEC-164). Runs after the ledger search, for questions the ledger did not
+ * answer. Sets r.pref = { kind, prefId, answer, blocked, outcome } and r.prefLog (the fields added
+ * to that question's one gate-log line). Returns the tier's mode: off | observe | enforce.
+ * A preference answers only when both the tier and the gate enforce and the classifier calls the
+ * question an assumption, or a blocker whose only reasons are approval/'unsure' (DQ-02); a hard
+ * stop, a never-auto rule or any other blocker reason wins (FR-002). Any failure reading the rules
+ * answers nothing (fail closed).
+ */
+// [SCOPE 164 / T003] BEGIN — Preferences tier in the gate: ledger, then preferences, then the default (FR-001, FR-003)
+// [SCOPE 164 / T004] MODIFIED-BY — logs prefOverrode / prefBlockerRules for the approval-only override (FR-002, DQ-02)
+async function applyPreferenceTier(results, { settings, deps, mode, prefsHome }) {
+  const prefMode = settings?.preferences?.mode === 'observe' || settings?.preferences?.mode === 'enforce' ? settings.preferences.mode : 'off';
+  if (prefMode === 'off') return 'off';
+  let prefs = deps.prefs ?? null;
+  try {
+    prefs ??= await importLocal('prefs.mjs');
+  } catch {
+    prefs = null;
+  }
+  if (typeof prefs?.preferenceAnswer !== 'function') return prefMode;
+  let entries = [];
+  try {
+    entries = deps.prefEntries ?? prefs.readPreferences(prefsHome ? { home: prefsHome } : {}).entries;
+  } catch {
+    entries = [];
+  }
+  const answering = prefMode === 'enforce' && mode === 'enforce';
+  for (const r of results) {
+    if (r.ledgerId || !r.text) continue;
+    const p = prefs.preferenceAnswer(r.text, { verdict: r.verdict, entries });
+    r.pref = { ...p, outcome: p.prefId ? `assumed:pref-${String(p.prefId).replace(/^P-/, '')}` : null };
+    const log = { kind: p.kind };
+    if (p.answer && answering) log.prefId = p.prefId;
+    else if (p.answer) log.prefWouldAnswer = p.prefId;
+    else if (p.prefId || p.blocked) {
+      if (p.prefId) log.prefMatched = p.prefId;
+      if (p.blocked) log.prefBlocked = p.blocked;
+      if (p.blockerRules) log.prefBlockerRules = p.blockerRules;
+    }
+    if (p.answer && p.overrode) log.prefOverrode = p.overrode;
+    r.prefLog = log;
+  }
+  return prefMode;
+}
+// [SCOPE 164 / T003] END
 
 /**
  * Questions that go through to the developer without the gate's full flow: the gate could not run
@@ -407,11 +470,15 @@ export async function logUnchecked(items, ctx, note) {
 // ---------- what the agent is told ----------
 
 // [SCOPE 142 / T008] BEGIN — Ask Gate PreToolUse hook on AskUserQuestion, installed besi…
+// [SCOPE 164 / T003] MODIFIED-BY — tells the agent a preference answered, naming its id
 function stopReason(results) {
   const lines = ['Ask Gate: this question was not sent to the developer.'];
   for (const r of results) {
     lines.push('', `Question: ${r.text || '(empty)'}`);
-    if (r.outcome?.outcome === 'answered') {
+    if (r.pref?.outcome && r.outcome?.outcome === r.pref.outcome) {
+      lines.push(`Answered by owner preference ${r.pref.prefId} (kind ${r.pref.kind}): ${r.pref.answer}`);
+      lines.push(`It is logged as ${r.pref.outcome}; list the preference id in your run report. The owner can revoke it with /wxLedger prefs revoke ${r.pref.prefId}.`);
+    } else if (r.outcome?.outcome === 'answered') {
       const s = r.search.hit;
       lines.push(`Answered by ${s.id} (${s.tier} decision, match ${Number(s.score).toFixed(2)}). The owner approved this decision:`);
       lines.push(s.text);

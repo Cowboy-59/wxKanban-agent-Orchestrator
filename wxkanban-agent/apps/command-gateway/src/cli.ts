@@ -26,6 +26,8 @@ import {
 // [SCOPE 043 / T017] materialize accepted-to-scope feedback seeds into draft files
 import { materializeScopeSeeds } from '../../../core/orchestrator/command-handlers/materialize-seeds';
 import { materializeStack } from '../../../core/orchestrator/command-handlers/materialize-stack';
+// [SCOPE 162 / T012] Project Reference lookup, run from the project's _wxAI/ref library
+import { handleRefCommand } from '../../../core/orchestrator/command-handlers/ref';
 // [SCOPE 095 / T007] kit:configure runs before any project config exists — see
 // runKitConfigureBootstrap below (Amendment A, FR-007).
 import { handleKitConfigureCommand } from '../../../core/orchestrator/command-handlers/kit-configure';
@@ -328,6 +330,17 @@ async function main(): Promise<void> {
 	}
 
 	const command = args[0];
+
+	// [SCOPE 162 / T012] BEGIN — `ref`: cross-cutting, reads the local index; its own
+	// arguments, text and exit codes (0 match, 3 ambiguous, 4 no match, 2 usage) pass through.
+	if (command === 'ref') {
+		const r = await handleRefCommand(args.slice(1), { projectRoot: process.cwd() });
+		if (r.text) process.stdout.write(`${r.text}\n`);
+		process.exitCode = r.exit;
+		return;
+	}
+	// [SCOPE 162 / T012] END
+
 	const rawOptions: Record<string, unknown> = {};
 
 	// BUG-7: pre-split `--key=value` into `--key value` so the standard

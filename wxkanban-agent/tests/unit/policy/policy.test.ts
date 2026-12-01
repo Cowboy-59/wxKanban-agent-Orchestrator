@@ -149,6 +149,7 @@ describe("SCOPE-123 FR-008 — every command is classified; the list is asserted
       KitConfigure: "cross-cutting",
       ScaffoldFrontend: "cross-cutting",
       ArchiveFiles: "cross-cutting",
+      Ref: "cross-cutting", // [SCOPE 162 / T012]
       WxConversion: "scope-creating",
       WxConversionScope: "scope-creating",
       CwConversion: "scope-creating",

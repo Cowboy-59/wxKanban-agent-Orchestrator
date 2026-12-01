@@ -1,5 +1,5 @@
 ---
-description: wxLedger — the decision ledger. check validates decisions/ledger.yaml, check --global scans the shared learnings for project names, paths and customer data, search finds the approved decision that answers a question, import proposes ledger entries from a closed brainstorm record and writes only after you approve, review lists KAIN's answers awaiting your verdict (approve, change or reject).
+description: wxLedger — the decision ledger. check validates decisions/ledger.yaml, check --global scans the shared learnings for project names, paths and customer data, search finds the approved decision that answers a question, import proposes ledger entries from a closed brainstorm record and writes only after you approve, review lists KAIN's answers awaiting your verdict (approve, change or reject), prefs list shows your decision preferences and prefs revoke turns one off by id.
 args: "{{args}}"
 ai-compat: universal
 claude-code: true
@@ -95,6 +95,32 @@ lists the units that went on under KAIN's answer: tell the owner they need check
 also review from the room by writing `KR-0001 approve`, `KR-0001 change: <answer>` or
 `KR-0001 reject`.
 
+## prefs list
+
+Decision preferences (`~/.wxai/preferences.yaml`) are your own standing answers to a kind of question
+("go with the recommendation", "name it this way"), shared by every project on this machine. The Ask
+Gate reads them after the repo ledger, and only when `decisions/settings.yaml` sets
+`preferences.mode` to `observe` (log what would have been answered) or `enforce` (answer). A hard stop
+(data loss, destructive DDL, push or deploy, secrets), a never-auto rule and any classifier blocker
+always reach you.
+
+```bash
+node _wxAI/askgate/prefs.mjs list
+```
+
+Show the list as it is: id (P-nnnn), kind, answer, count, never-auto, and REVOKED for a revoked rule.
+
+## prefs revoke `<P-id>`
+
+Only when the owner asks for that id, in this conversation:
+
+```bash
+node _wxAI/askgate/prefs.mjs revoke P-0007 --approved-by owner
+```
+
+A revoked preference never answers again, from the next question on. The revoke is logged in
+`decisions/gate-log.jsonl` as `pref-revoke` with the id and kind.
+
 ## Rules
 
 - Never write `decisions/ledger.yaml` any other way. The hook denies it and so does this rule.
@@ -103,3 +129,5 @@ also review from the room by writing `KR-0001 approve`, `KR-0001 change: <answer
 - Never approve on the owner's behalf. `--approve` is used only after the owner says yes in this
   conversation.
 - No customer names, emails or phone numbers go into an entry; refer to a source by its id or date.
+- Never write `~/.wxai/preferences.yaml` or `~/.wxai/pref-answers.jsonl` by hand; the hook denies it.
+  A preference is added, promoted or revoked only through `prefs.mjs`, on the owner's word.

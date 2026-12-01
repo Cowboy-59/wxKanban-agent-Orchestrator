@@ -6,6 +6,7 @@
 // places with no second edit. Pure: no I/O.
 
 // [SCOPE 159 / T022] BEGIN — The one command list and its resolver (FR-095)
+// MODIFIED-BY: [SCOPE 159 / T026a] — "autopilot [--agents NN]": the flag resolves, parseAgents reads the count, bad values are not a command (FR-100)
 // MODIFIED-BY: [SCOPE 159 / T024] — "autopilot" is wired: the word and its alias "run devplan" start the list; the wiredLater field is gone (FR-097)
 
 /** answer: settles a waiting devplan list. control: a room control word. devplan: the Autopilot list. handoff: the transfer. */
@@ -30,14 +31,14 @@ interface CommandSpec {
   readonly description: string;
   readonly local: LocalRoute;
   /** "num": the words must be followed by a number (skip 3). "debug": an optional trailing "debug" (go debug). */
-  readonly argument?: "num" | "debug";
+  readonly argument?: "num" | "debug" | "agents";
 }
 
 const ENTRIES = [
   // T023 replaces what "status" says, from one builder for both places.
   { name: "status", aliases: [], kind: "control", local: "lane", description: "One summary of the agent's state and outstanding work." },
   // instruction-intake.ts isRunDevplan resolves through this entry: every word on it starts the list.
-  { name: "autopilot", aliases: ["run devplan"], kind: "devplan", local: "lane", description: "List the devplan items and wait; go starts the run." },
+  { name: "autopilot", aliases: ["run devplan"], kind: "devplan", local: "lane", argument: "agents", description: "List the devplan items and wait; go starts the run. --agents NN: how many scopes run at once (default 2)." },
   { name: "go", aliases: [], kind: "answer", local: "lane", argument: "debug", description: "Start the waiting devplan list (go debug: with the debug feed)." },
   { name: "no", aliases: [], kind: "answer", local: "lane", description: "Cancel the waiting devplan list." },
   { name: "skip", aliases: [], kind: "answer", local: "lane", argument: "num", description: "skip <num>: drop one scope from the waiting list." },
@@ -84,6 +85,10 @@ export function resolveCommand(text: string): CommandEntry | null {
   if (!t) return null;
   for (const c of COMMANDS) {
     for (const w of [c.name, ...c.aliases]) {
+      if (c.argument === "agents") {
+        if (t === w || (t.startsWith(`${w} `) && AGENTS_FLAG.test(t.slice(w.length + 1)) && Number(t.slice(w.length + 10)) >= 1)) return c;
+        continue;
+      }
       if (c.argument === "num") {
         if (t.startsWith(`${w} `) && /^\d+$/.test(t.slice(w.length + 1))) return c;
         continue;
@@ -95,10 +100,30 @@ export function resolveCommand(text: string): CommandEntry | null {
   return null;
 }
 
+const AGENTS_FLAG = /^--agents (?:\d+)$/;
+
+/** The default number of scopes "autopilot" works at once (FR-100). */
+export const DEFAULT_AGENTS = 2;
+
+/**
+ * The Worker count an "autopilot" command asks for (FR-100): DEFAULT_AGENTS with no flag, the number
+ * after "--agents", or null when the text is not an autopilot command or the number is under 1.
+ * There is no upper cap. 07 reads as 7. Pure.
+ */
+export function parseAgents(text: string): number | null {
+  const entry = resolveCommand(text);
+  if (entry?.name !== "autopilot") return null;
+  const m = /--agents (\d+)$/.exec(normalizeCommandText(text));
+  if (!m) return DEFAULT_AGENTS;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n >= 1 ? n : null;
+}
+
 /** How the words are typed, for the list: "skip <num>", "go [debug]". */
 function usageOf(c: CommandEntry): string {
   if (c.argument === "num") return `${c.name} <num>`;
   if (c.argument === "debug") return `${c.name} [debug]`;
+  if (c.argument === "agents") return `${c.name} [--agents NN]`;
   return c.name;
 }
 

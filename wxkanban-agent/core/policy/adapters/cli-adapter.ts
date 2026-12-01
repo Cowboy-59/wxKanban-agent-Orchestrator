@@ -66,6 +66,8 @@ const CLI_COMMAND_TO_CAPABILITY: Readonly<Record<string, Capability>> = {
   "kit:configure": Capability.KitConfigure,
   "scaffold:frontend": Capability.ScaffoldFrontend,
   "archive:files": Capability.ArchiveFiles,
+  // [SCOPE 162 / T012] Project Reference lookup (FR-011).
+  ref: Capability.Ref,
   // WinDev/WebDev conversion entry points (scope-creating).
   wxconversion: Capability.WxConversion,
   wxconversionscope: Capability.WxConversionScope,

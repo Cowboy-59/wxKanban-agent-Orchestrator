@@ -34,6 +34,7 @@ import { consumeApproval, readPending, savePending } from './lib/approvals.mjs';
 import { logCrossingLine, unattendedState } from './lib/unattended.mjs';
 import { refreshOwnerImpactMode } from './lib/owner-mode.mjs';
 import { drainChatRelay, queueChatRelay, renderChatRelay } from './lib/chat-relay.mjs';
+import { autoContinue } from './lib/auto-continue.mjs';
 
 // [SCOPE 137 / T009] BEGIN — The proposed change: which file, its content before and after, which lines (FR-008)
 export const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
@@ -187,6 +188,7 @@ const inform = (text) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', a
 // MODIFIED-BY: [SCOPE 137 / T019] — refreshes the owner-set impactMode before the report (FR-007a)
 // MODIFIED-BY: [SCOPE 137 / T022] — logCrossing also queues the crossing for the chat relay (Amendment C, FR-010a)
 // MODIFIED-BY: [SCOPE 136 / T053] — attended marker wording; a change already pending a deny is not let through by a later marker; the agreement event names the bypass (SPEC-136 FR-045)
+// [SCOPE 164 / T009] MODIFIED-BY — narrow auto-continue: a same-spec rollback .sql and a test-text-only edit, gated by preferences.mode (FR-006)
 /**
  * Decide one PreToolUse call. Returns the JSON to print, or null for "no opinion".
  * `deps` lets tests replace the network calls.
@@ -206,6 +208,9 @@ export async function decideToolCall(input, { root, deps = {} } = {}) {
   if (dataLoss.length) {
     const ok = approval();
     if (ok?.dataLoss) return null;
+    // SPEC-164 FR-006: a rollback for tables the same spec creates goes on, logged (enforce only).
+    const auto = await autoContinue({ root, stage: 'data-loss', file, oldSrc: change.oldSrc, newSrc: change.newSrc, dataLoss, session: input.session_id ?? null }, deps.autoContinue ?? {});
+    if (auto) return inform(auto.text);
     savePending(root, { hash, files: [file], report: stubReport(file, dataLoss), reason: 'data-loss' });
     if (state.unattended) {
       logCrossingLine(root, { kind: 'stop', files: [file], hash, reasons: dataLoss.map((d) => `possible data loss: ${d.kind} ${[d.table, d.column].filter(Boolean).join('.')}`) });
@@ -236,6 +241,9 @@ export async function decideToolCall(input, { root, deps = {} } = {}) {
 
   // 4. Ask (an Impact Boundary, or impactMode always).
   if (approval()) return null;
+  // SPEC-164 FR-006: an edit that changes only test text goes on, logged (enforce only).
+  const autoText = await autoContinue({ root, stage: 'boundary', file, oldSrc: change.oldSrc, newSrc: change.newSrc, dataLoss: [], session: input.session_id ?? null }, deps.autoContinue ?? {});
+  if (autoText) return inform(autoText.text);
   if (state.unattended && readPending(root, hash)) {
     return deny(denyReason({ report, hash, dataLoss: [], file, state: { ...state, pendingBefore: true } }));
   }

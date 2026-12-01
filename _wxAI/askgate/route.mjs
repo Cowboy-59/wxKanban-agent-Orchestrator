@@ -293,6 +293,7 @@ function defaultRunLedger(root, entryFile, approvedBy = 'owner') {
 // approvedBy: the Room Approver's name (SPEC-144 FR-008), passed by the bridge; default "owner".
 // [SCOPE 142 / T010] BEGIN — Blocker routing: decision queue, bridge room, or pass-throu…
 // MODIFIED-BY: [SCOPE 144 / T010] — opts.approvedBy becomes the ledger entry's approved_by
+// [SCOPE 164 / T005] MODIFIED-BY — the owner's answer joins ~/.wxai/pref-answers.jsonl when preferences are on (FR-004)
 export async function applyOwnerAnswer(root, dqId, answer, opts = {}, deps = {}) {
 // [SCOPE 142 / T010] END
   const now = deps.now ?? (() => new Date().toISOString());
@@ -325,6 +326,16 @@ export async function applyOwnerAnswer(root, dqId, answer, opts = {}, deps = {})
   item.ledgerId = m ? m[0] : null;
   item.approvedBy = approvedBy;
   writeJson(join(root, STATE_REL), state);
+  // Answer history (SPEC-164 FR-004): best effort, only when the preferences tier is not off.
+  try {
+    const prefs = deps.prefs ?? (await import(pathToFileURL(join(HERE, 'prefs.mjs')).href));
+    if (prefs.preferencesMode(root) !== 'off') {
+      const recommendation = opts.viaAllRecommended ? prefs.FOLLOWED : item.recommendation;
+      prefs.recordAnswer({ question: item.question, answer: item.answer, recommendation }, opts.prefsHome ? { home: opts.prefsHome } : {});
+    }
+  } catch {
+    // the ledger entry is written; a history line that fails is not a failed answer
+  }
   return { ok: true, dqId, ledgerId: item.ledgerId, approvedBy, releases: item.blocks ?? [], resumeAt: item.resumeAt ?? null };
 }
 

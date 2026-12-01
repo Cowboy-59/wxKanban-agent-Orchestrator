@@ -53,8 +53,9 @@ export class UnitTrace {
     }
   }
 
-  start(unit: PipelineUnit): void {
-    this.rows.set(unit.num, { unit: `SCOPE-${unit.num} ${unit.title}`, agent: `unit:${unit.num}`, worktree: ".", state: "running" });
+  // MODIFIED-BY: [SCOPE 159 / T026d] — optional worktree: a Worker's own tree path instead of "." (FR-100)
+  start(unit: PipelineUnit, worktree = "."): void {
+    this.rows.set(unit.num, { unit: `SCOPE-${unit.num} ${unit.title}`, agent: `unit:${unit.num}`, worktree, state: "running" });
     this.gates.set(unit.num, []);
     this.flush();
   }

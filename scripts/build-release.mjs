@@ -76,7 +76,9 @@ const KIT_INCLUDE_DIRS  = ['bin', 'wxkanban-agent', '_wxAI', 'scripts', '.vscode
 // allowlist nor sync-to-orchestrator's KIT_FILES, so every consumer's run died with TS5058
 // (ticket 192e08c1). BOTH allowlists must carry it — sync copies it into this repo, this list
 // packs it. The integrity gate below is what turned an invisible omission into a build failure.
-const KIT_INCLUDE_FILES = ['package.json', 'package-lock.json', 'wxAIGit', 'wxAIGit.cmd', 'README_MAC_OS.md', 'tsconfig.wxdbanalyze.json'];
+// [SCOPE 162 / T018] THIRD-PARTY-NOTICES.md carries the Graphify NOTICE (SPEC-162 FR-017);
+// sync's KIT_FILES copies it here and this list packs it.
+const KIT_INCLUDE_FILES = ['package.json', 'package-lock.json', 'wxAIGit', 'wxAIGit.cmd', 'README_MAC_OS.md', 'tsconfig.wxdbanalyze.json', 'THIRD-PARTY-NOTICES.md'];
 
 // Files at exactly .claude/<name> (top-level of .claude/) that must never be
 // packed — they hold per-machine state, not kit content.
@@ -137,6 +139,12 @@ function shouldExclude(relPath /* relative to root, forward slashes */) {
   // [SCOPE 121 / T023] Claude Code agent worktrees are full repository checkouts; never pack
   // them, whatever the sync or git left on disk (FR-018 — v1.7.102 shipped 4381 such files).
   if (parts[0] === '.claude' && parts[1] === 'worktrees') return true;
+
+  // [SCOPE 162 / T002] The Project Reference index is per-developer local state; never pack it,
+  // at any depth, whatever the sync left on disk (SPEC-162 FR-001).
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (parts[i] === '.wxai' && parts[i + 1] === 'ref-index') return true;
+  }
 
   // .claude/<name> top-level (files only, skill subdirs are fine)
   if (parts.length === 2 && parts[0] === '.claude' && EXCLUDE_CLAUDE_TOPLEVEL.has(basename)) {

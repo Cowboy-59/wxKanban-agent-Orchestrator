@@ -59,6 +59,14 @@ one command: its usage, any other spellings (`also:`), and what it does.
    verbatim**, in order, and add nothing. Then **stop and wait for the operator to type go** (or
    no, or `skip <num>`). Never type go yourself.
 
+   **`autopilot --agents NN`** (FR-100): NN is how many scopes run at once. Default 2, no upper
+   cap, clamped to the scopes left (the list says so). Send the words exactly as the operator
+   typed them. A bad value (0, negative, decimal, not a number, missing) is "Not a command":
+   the writer sends nothing, so report its line verbatim and do not retry or fix the number.
+   The flag belongs to `autopilot` only. Each scope then runs as a Worker in its own git
+   worktree; the Project Agent merges it back at scope end and parks a merge conflict. Never
+   resolve one yourself.
+
 ## Commands that keep their own rule
 
 - **push** keeps the local git rule (`_wxAI/rules/git.md`): never push unless the operator

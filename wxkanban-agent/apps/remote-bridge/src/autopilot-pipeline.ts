@@ -8,6 +8,7 @@ import { nodeScopeImpactRunner, type ScopeImpactDependent, type UnitRunRecord } 
 // MODIFIED-BY: [SCOPE 154 / T007] — failed-unit posting, dependents marked waiting, run-state recording
 // MODIFIED-BY: [SCOPE 154 / T013] — nodeLedgerWriter: persists a live-answered gate back to the ledger
 // MODIFIED-BY: [SCOPE 154 / T015] — park lines filled from the unit and projectName (FR-016)
+// MODIFIED-BY: [SCOPE 159 / T026c] — runPipeline runs up to `agents` scopes at once with dependency gating (FR-100)
 //
 
 // FR-004 asks for a fresh session and a dedicated worktree per scope, reusing G.O.D.'s
@@ -27,6 +28,8 @@ export interface PipelineUnit {
   title: string;
   /** The unit's own task/FR/acceptance text, scanned for a gated action before it ever runs (FR-005). */
   text?: string;
+  /** [SCOPE 159 / T026c] Scope numbers this one needs done first. Ones not in this run are treated as done. */
+  dependsOn?: string[];
 }
 
 export interface GateResolution {
@@ -150,7 +153,7 @@ export interface WaitingDependent {
 
 export interface UnitOutcome {
   scope: PipelineUnit;
-  status: "done" | "parked" | "failed";
+  status: "done" | "parked" | "failed" | "waiting"; // [SCOPE 159 / T026c] waiting: a scope it depends on did not finish
   parkedGates?: ParkedGate[];
   error?: string;
   waitingDependents?: WaitingDependent[];
@@ -195,6 +198,8 @@ export interface PipelineOptions {
   onUnitStart?: (unit: PipelineUnit) => void | Promise<void>;
   /** [SCOPE 154 / T015] Fills a parked gate's empty project field, so the park line never reads "undefined". */
   projectName?: string;
+  /** [SCOPE 159 / T026c] How many scopes run at once (FR-100). Default 1, the old one-at-a-time run. */
+  agents?: number;
 }
 
 /** [SCOPE 154 / T015] A unit session's parked gate can arrive with project/scope/blocks unset; fill them from what the run knows. */
@@ -212,20 +217,66 @@ export function fillParkedGate(g: Partial<ParkedGate>, unit: PipelineUnit, proje
  * fresh session. A unit that parks or fails does not stop the run; the next unit still gets tried.
  */
 export async function runPipeline(opts: PipelineOptions): Promise<UnitOutcome[]> {
-  const outcomes: UnitOutcome[] = [];
   const resolver = opts.gateResolver ?? (async () => undefined);
   const dependentsOf = opts.dependentsOf ?? (async () => []);
   const recordOutcome = opts.recordOutcome ?? (() => {});
 
-  for (const unit of opts.units) {
+  // [SCOPE 159 / T026c] Up to `agents` scopes at once, in devplan order (FR-100). A scope starts only
+  // when every scope it depends on (inside this run) is done; one whose dependency did not finish
+  // is left waiting, never run. agents 1 with no dependsOn is the old one-at-a-time order.
+  const limit = Number.isSafeInteger(opts.agents) && (opts.agents as number) >= 1 ? (opts.agents as number) : 1;
+  const units = opts.units;
+  const inRun = new Set(units.map((u) => u.num));
+  const results = new Map<string, UnitOutcome>();
+  const started = new Set<string>();
+  let running = 0;
+
+  await new Promise<void>((resolve) => {
+    const pump = (): void => {
+      let progressed = true;
+      while (progressed) {
+        progressed = false;
+        for (const unit of units) {
+          if (started.has(unit.num)) continue;
+          const deps = (unit.dependsOn ?? []).filter((d) => d !== unit.num && inRun.has(d));
+          if (deps.some((d) => results.has(d) && results.get(d)?.status !== "done")) {
+            started.add(unit.num);
+            results.set(unit.num, { scope: unit, status: "waiting", error: `waiting on SCOPE-${deps.join(", SCOPE-")}` });
+            progressed = true; // its own dependents may now be waiting too
+            continue;
+          }
+          if (deps.some((d) => !results.has(d))) continue; // a dependency is queued or running
+          if (running >= limit) {
+            finishCheck();
+            return;
+          }
+          started.add(unit.num);
+          running++;
+          void runOne(unit).then((o) => {
+            results.set(unit.num, o);
+            running--;
+            pump();
+          });
+        }
+      }
+      finishCheck();
+    };
+    const finishCheck = (): void => {
+      if (running === 0 && started.size === units.length) resolve();
+    };
+    if (units.length === 0) resolve();
+    else pump();
+  });
+  return units.map((u) => results.get(u.num) as UnitOutcome);
+
+  async function runOne(unit: PipelineUnit): Promise<UnitOutcome> {
     await opts.onUnitStart?.(unit); // [SCOPE 154 / T003]
     const guarded = unit.text ? detectsGatedAction({ num: unit.num, title: unit.title, text: unit.text }) : undefined;
     if (guarded) {
       const outcome: UnitOutcome = { scope: unit, status: "parked", parkedGates: [] };
-      outcomes.push(outcome);
       await opts.post?.(formatProductionPark(guarded));
       await recordOutcome({ scope: unit.num, title: unit.title, status: "parked" });
-      continue;
+      return outcome;
     }
     let outcome: UnitOutcome;
     try {
@@ -247,15 +298,14 @@ export async function runPipeline(opts: PipelineOptions): Promise<UnitOutcome[]>
       outcome = { scope: unit, status: "failed", error: message, waitingDependents: waiting };
       await opts.post?.(formatUnitFailed(unit, message, waiting));
     }
-    outcomes.push(outcome);
     await recordOutcome({
       scope: unit.num,
       title: unit.title,
-      status: outcome.status,
+      status: outcome.status as UnitRunRecord["status"],
       error: outcome.error,
       waitingDependents: outcome.waitingDependents,
     });
+    return outcome;
   }
-  return outcomes;
 }
 // [SCOPE 154 / T005] END

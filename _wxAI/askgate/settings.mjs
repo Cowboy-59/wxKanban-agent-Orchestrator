@@ -2,10 +2,12 @@
 //
 //   gate:
 //     mode: observe          # observe (default) | enforce
-//     matchThreshold: 0.75   # 0..1
+//     matchThreshold: 0.5    # 0..1 (re-tuned SPEC-162 T016: specs/162-project-reference/askgate-threshold-tuning.md)
 //   minimalCode:
 //     level: on              # on (default) | lite | off
 //   links: []                # repo roots whose ledgers this repo may read
+//   preferences:
+//     mode: off              # off (default) | observe | enforce  (SPEC-164 FR-007)
 //
 // readSettings(root) returns these defaults when the file is missing or a value is invalid.
 // A small restricted YAML subset: two nested sections, scalars, and a list for `links`.
@@ -14,10 +16,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export const DEFAULT_SETTINGS = Object.freeze({
-  gate: Object.freeze({ mode: 'observe', matchThreshold: 0.75 }),
+  // [SCOPE 162 / T016] default threshold 0.75 -> 0.5, re-tuned on the reference-index scores
+  gate: Object.freeze({ mode: 'observe', matchThreshold: 0.5 }),
   minimalCode: Object.freeze({ level: 'on' }),
   links: Object.freeze([]),
+  // [SCOPE 164 / T002] preferences tier mode (FR-007): off (default) | observe | enforce
+  preferences: Object.freeze({ mode: 'off' }),
 });
+
+// [SCOPE 164 / T002] BEGIN — preferences.mode setting off/observe/enforce, default off (FR-007)
+export const PREFERENCE_MODES = Object.freeze(['off', 'observe', 'enforce']);
+// [SCOPE 164 / T002] END
 
 // [SCOPE 142 / T006] BEGIN — Search interface, file-search backend, and the answer rules…
 export function settingsPath(root) {
@@ -64,8 +73,9 @@ export function parseSettingsText(text) {
 // [SCOPE 142 / T006] END
 
 // [SCOPE 142 / T006] BEGIN — Search interface, file-search backend, and the answer rules…
+// [SCOPE 164 / T002] MODIFIED-BY — reads preferences.mode (off/observe/enforce, default off)
 export function readSettings(root) {
-  const settings = { gate: { ...DEFAULT_SETTINGS.gate }, minimalCode: { ...DEFAULT_SETTINGS.minimalCode }, links: [] };
+  const settings = { gate: { ...DEFAULT_SETTINGS.gate }, minimalCode: { ...DEFAULT_SETTINGS.minimalCode }, links: [], preferences: { ...DEFAULT_SETTINGS.preferences } };
   const file = settingsPath(root);
   if (!existsSync(file)) return settings;
   let raw;
@@ -81,6 +91,8 @@ export function readSettings(root) {
   const level = raw.minimalCode?.level;
   if (level === 'on' || level === 'lite' || level === 'off') settings.minimalCode.level = level;
   if (Array.isArray(raw.links)) settings.links = raw.links.filter((l) => typeof l === 'string' && l.trim());
+  const prefMode = raw.preferences?.mode;
+  if (PREFERENCE_MODES.includes(prefMode)) settings.preferences.mode = prefMode;
   return settings;
 }
 // [SCOPE 142 / T006] END

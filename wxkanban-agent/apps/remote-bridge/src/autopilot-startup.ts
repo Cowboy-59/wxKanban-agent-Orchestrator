@@ -130,13 +130,22 @@ export async function buildStartupList(src: AutopilotMcpSource, fetchImpl: typeo
   return result;
 }
 
+// [SCOPE 159 / T026a] The Workers line of the startup list (FR-100): the count asked for, reduced to the scopes left.
+// Scopes still run one at a time until the concurrent scheduler (T026c) lands, and the line says so.
+export function agentsLine(agents: number, scopesLeft: number): string {
+  const used = Math.min(agents, scopesLeft);
+  const cut = used < agents ? ` (${agents} asked for, reduced to the ${scopesLeft} scope${scopesLeft === 1 ? "" : "s"} left)` : "";
+  return `Agents: ${used}${cut}. Scopes run one at a time until parallel runs are built (SPEC-159 T026c).`;
+}
+
 /** The room/K.A.I.N. post for a non-empty startup list (FR-002). The owner's "go" is the approval. */
-export function formatStartupList(scopes: StartupScope[]): string {
+export function formatStartupList(scopes: StartupScope[], agents?: number): string {
   const lines = [
     `Autopilot startup — ${scopes.length} scope${scopes.length === 1 ? "" : "s"} from the dev plan, in build order:`,
     "",
     ...scopes.map((s, i) => `${i + 1}. SCOPE-${s.num} — ${s.title} (${s.stage})`),
     "",
+    ...(agents === undefined ? [] : [agentsLine(agents, scopes.length), ""]), // [SCOPE 159 / T026a] FR-100
     'Reply "go" to start working this list. Nothing starts without it.',
     'Reply "go debug" instead to also see every step each scope\'s session takes; "verbose" / "concise" switch that on or off mid-run.', // [SCOPE 154 / T015] FR-017
   ];

@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // MODIFIED-BY: [SCOPE 137 / T018] — the matcher includes Bash (Amendment A, FR-008a)
 // MODIFIED-BY: [SCOPE 137 / T019] — the owner-set impactMode cache is per-developer state too (FR-007a)
 // MODIFIED-BY: [SCOPE 142 / T008] — the CLI also installs, checks or removes the Ask Gate hooks when the kit has them (FR-005)
+// MODIFIED-BY: [SCOPE 162 / T028] — the CLI also installs, checks or removes the reference-first hook when the kit has it (FR-021)
 export const HOOK_SCRIPT = '_wxAI/impact/hook.mjs';
 export const HOOK_MATCHER = '^(Edit|Write|MultiEdit|NotebookEdit|Bash)$';
 
@@ -131,16 +132,27 @@ async function askGateInstaller() {
   return typeof mod.installAskGate === 'function' ? mod.installAskGate : null;
 }
 
+/** The reference-first installer beside this kit (SPEC-162 FR-021), or null when the kit has none. */
+async function refFirstInstaller() {
+  const file = join(dirname(fileURLToPath(import.meta.url)), '..', 'ref', 'install-hook.mjs');
+  if (!existsSync(file)) return null;
+  const mod = await import(pathToFileURL(file).href);
+  return typeof mod.installRefFirst === 'function' ? mod.installRefFirst : null;
+}
+
 async function main(argv) {
   const i = argv.indexOf('--root');
   const root = resolve(i >= 0 && argv[i + 1] ? argv[i + 1] : process.cwd());
   const mode = argv.includes('--uninstall') ? 'uninstall' : argv.includes('--check') ? 'check' : 'install';
   let result;
   let gate = null;
+  let refFirst = null;
   try {
     result = installHook(root, { mode });
     const installAskGate = await askGateInstaller();
     if (installAskGate) gate = installAskGate(root, { mode });
+    const installRefFirst = await refFirstInstaller();
+    if (installRefFirst) refFirst = installRefFirst(root, { mode });
   } catch (e) {
     process.stderr.write(`Change Impact hook: could not read ${join(root, '.claude', 'settings.json')} (${e instanceof Error ? e.message : e}). Fix the file; nothing was changed.\n`);
     process.exit(2);
@@ -148,7 +160,9 @@ async function main(argv) {
   const verbOf = (r, is) => (mode === 'check' ? `${is} ${r.status}` : r.changed ? (mode === 'uninstall' ? 'removed' : 'installed') : `already ${r.status}`);
   process.stdout.write(`Change Impact hook ${verbOf(result, 'is')} (${result.file})\n`);
   if (gate) process.stdout.write(`Ask Gate hooks ${verbOf(gate, 'are')} (${gate.file})\n`);
-  process.exit(mode === 'check' && (result.status !== 'current' || (gate && gate.status !== 'current')) ? 1 : 0);
+  if (refFirst) process.stdout.write(`Reference-first hook ${verbOf(refFirst, 'is')} (${refFirst.file})\n`);
+  const stale = result.status !== 'current' || (gate && gate.status !== 'current') || (refFirst && refFirst.status !== 'current');
+  process.exit(mode === 'check' && stale ? 1 : 0);
 }
 
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('_wxAI/impact/install-hook.mjs')) main(process.argv.slice(2));

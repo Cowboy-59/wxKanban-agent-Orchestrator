@@ -13,8 +13,10 @@ import {
   type StartupScope,
 } from "./autopilot-startup"; // [SCOPE 154 / T003]
 import { type McpTokenHolder } from "./mcp-token";
+import { DEFAULT_AGENTS } from "./command-set"; // [SCOPE 159 / T026a]
 
 // [SCOPE 154 / T003] BEGIN — AutopilotSchedule (FR-002)
+// MODIFIED-BY: [SCOPE 159 / T026a] — the list names the agent count (FR-100)
 // MODIFIED-BY: [SCOPE 159 / T024] — start() returns what it found (the list, an empty list, or null for no devplan) so the bridge persists the room's answer (FR-097)
 //
 // On connect, read the Autopilot gate, then — if on — fetch the server devplan, filter it to
@@ -47,6 +49,8 @@ export interface AutopilotScheduleOptions {
 export class AutopilotSchedule {
   private armed = false;
   private awaiting?: StartupScope[];
+  /** [SCOPE 159 / T026a] How many scopes the owner asked to run at once (FR-100); set by "autopilot --agents NN". */
+  agents = DEFAULT_AGENTS;
 
   constructor(private readonly opts: AutopilotScheduleOptions) {}
 
@@ -114,7 +118,7 @@ export class AutopilotSchedule {
       return scopes;
     }
     this.awaiting = scopes;
-    await this.opts.post(formatStartupList(scopes));
+    await this.opts.post(formatStartupList(scopes, this.agents)); // [SCOPE 159 / T026a]
     return scopes;
   }
 

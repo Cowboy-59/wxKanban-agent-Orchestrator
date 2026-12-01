@@ -5,7 +5,6 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { GLOBAL_NAMESPACE, repoNamespace } from "./openviking.mjs";
 
 // [SCOPE 142 / T018] BEGIN — Global tier: seed from god-learnings, repo links, no cross-…
 export function defaultGodLearningsPath(home = homedir()) {
@@ -173,12 +172,5 @@ export function globalSource(opts = {}) {
 export function readableLedgerRoots(root, settings) {
   const links = Array.isArray(settings?.links) ? settings.links.filter((l) => typeof l === "string" && l) : [];
   return [root, ...links.filter((l) => l !== root)];
-}
-// [SCOPE 142 / T018] END
-
-/** OpenViking namespaces this repo may search: its own, linked repos' (if linked), and 'global'. */
-// [SCOPE 142 / T018] BEGIN — Global tier: seed from god-learnings, repo links, no cross-…
-export function readableNamespaces(root, settings) {
-  return [...readableLedgerRoots(root, settings).map(repoNamespace), GLOBAL_NAMESPACE];
 }
 // [SCOPE 142 / T018] END

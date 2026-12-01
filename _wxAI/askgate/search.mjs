@@ -18,15 +18,18 @@
 // Global tier: a directory holding decisions/ledger.yaml in the same format, default ~/.wxai
 // (override with options.globalRoot). Backends are plain objects: { name, available(), search(query, scopes) }
 // where scopes = [{ tier, name, root, label? }]; see file.mjs for the item shape they return.
+// The semantic backend is the Project Reference index (ref-backend.mjs, SPEC-162 FR-014); a hit
+// may carry `scope` (the scope name it came from) so it is re-derived against that ledger only.
 //
 // CLI (used by /wxLedger search):  node _wxAI/askgate/search.mjs "<question>" [--root <dir>] [--json]
+// The CLI tries the reference index first, then file search, as the gate does.
 
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileBackend } from './file.mjs';
 import { isAnswerEligible, readLedger } from './ledger.mjs';
-import { GLOBAL_NAMESPACE, repoNamespace } from './openviking.mjs';
 import { loadGlobalEntries } from './global.mjs';
+import { refBackends } from './ref-backend.mjs';
 import { readSettings } from './settings.mjs';
 
 export const BACKEND_BUDGET_MS = 2000;
@@ -55,18 +58,12 @@ export function buildScopes({ mainRepoRoot, globalRoot, links }) {
   return scopes;
 }
 
-/** Namespace string for a non-file backend (contract C2 scopeNames). */
-// [SCOPE 142 / T006] BEGIN — Search interface, file-search backend, and the answer rules…
-function scopeName(scope) {
-  return scope.tier === 'global' ? GLOBAL_NAMESPACE : repoNamespace(scope.root);
-}
-// [SCOPE 142 / T006] END
-
 /**
  * Never trust a backend for eligibility: look every hit up by id in the real ledger (repo tier, D-nnnn),
  * the global ledger, or the approved global patterns (G-nnnn), and drop what is not found.
  */
 // [SCOPE 142 / T006] BEGIN — Search interface, file-search backend, and the answer rules…
+// MODIFIED-BY: [SCOPE 162 / T016] — a hit tagged with its scope is looked up in that scope's ledger only
 function rederive(rawItems, scopes, learningsPath) {
   const ledgers = new Map();
   const ledgerOf = (root) => {
@@ -89,7 +86,7 @@ function rederive(rawItems, scopes, learningsPath) {
       if (patterns.some((p) => p.id === hit.id)) out.push({ ...hit, tier, eligible: true, superseded: false });
       continue;
     }
-    for (const scope of scopes.filter((s) => s.tier === tier)) {
+    for (const scope of scopes.filter((s) => s.tier === tier && (!hit.scope || s.name === hit.scope))) {
       const entries = ledgerOf(scope.root);
       const entry = entries.find((e) => e.id === hit.id);
       if (!entry) continue;
@@ -105,6 +102,7 @@ const byScore = (a, b) => b.score - a.score;
 const publicItem = (i) => ({ id: i.id, tier: i.tier, score: i.score, text: i.text });
 
 // [SCOPE 142 / T006] BEGIN — Search interface, file-search backend, and the answer rules…
+// MODIFIED-BY: [SCOPE 162 / T016] — a non-file backend gets the scopes themselves; the result names its index mode
 export async function search(question, options = {}) {
 // [SCOPE 142 / T006] END
   const started = Date.now();
@@ -118,6 +116,7 @@ export async function search(question, options = {}) {
 
   let items = null;
   let used = 'file';
+  let indexMode = '';
   let fellBack = false;
   for (const backend of backends) {
     if (backend.name === 'file') {
@@ -129,9 +128,10 @@ export async function search(question, options = {}) {
       const up = await withTimeout(Promise.resolve(backend.available()), budget);
       if (!up) throw new Error('unavailable');
       const left = Math.max(1, budget - (Date.now() - started));
-      items = await withTimeout(Promise.resolve(backend.search(question, scopes.map(scopeName))), left);
+      items = await withTimeout(Promise.resolve(backend.search(question, scopes)), left);
       items = rederive(items, scopes, options.globalLearningsPath);
       used = backend.name;
+      indexMode = typeof backend.lastMode === 'string' ? backend.lastMode : '';
       break;
     } catch {
       fellBack = true;
@@ -158,6 +158,7 @@ export async function search(question, options = {}) {
     hit: winner ? publicItem(winner) : null,
     context,
     backend: used,
+    ...(indexMode ? { indexMode } : {}),
     fellBack,
     elapsedMs: Date.now() - started,
   };
@@ -166,6 +167,7 @@ export async function search(question, options = {}) {
 // ---- CLI -----------------------------------------------------------------------------------
 
 // [SCOPE 142 / T006] BEGIN — Search interface, file-search backend, and the answer rules…
+// MODIFIED-BY: [SCOPE 162 / T016] — the CLI tries the reference index, then file search, and prints the index mode
 async function runCli(argv) {
   const words = [];
   let root = process.cwd();
@@ -180,12 +182,12 @@ async function runCli(argv) {
     process.stderr.write('usage: search.mjs "<question>" [--root <dir>] [--json]\n');
     return 2;
   }
-  const r = await search(question, { root });
+  const r = await search(question, { root, backends: await refBackends() });
   if (json) {
     process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
     return 0;
   }
-  process.stdout.write(`status: ${r.status}  (backend ${r.backend}${r.fellBack ? ', fell back' : ''}, ${r.elapsedMs} ms)\n`);
+  process.stdout.write(`status: ${r.status}  (backend ${r.backend}${r.indexMode ? `, ${r.indexMode}` : ''}${r.fellBack ? ', fell back' : ''}, ${r.elapsedMs} ms)\n`);
   if (r.hit) process.stdout.write(`\nANSWER  ${r.hit.tier}  score ${r.hit.score}\n${r.hit.text}\n`);
   for (const c of r.context) process.stdout.write(`\ncontext  ${c.tier}  score ${c.score}\n${c.text}\n`);
   return 0;

@@ -83,15 +83,25 @@ import { LocalRoom } from "./local-room"; // [SCOPE 159 / T004]
 import { RunLog } from "./run-log"; // [SCOPE 159 / T016]
 import { DISCUSSION_NOTE, InstructionQueue, devplanAction, isRunDevplan, type Standing } from "./instruction-intake"; // [SCOPE 159 / T013]
 import { UnitTrace } from "./unit-trace"; // [SCOPE 159 / T020]
+import { WorktreeService } from "./autopilot-worktree"; // [SCOPE 159 / T026d]
+import { WorkerMonitor, createWorkerRunUnit, loadModelRouter, stageOf } from "./autopilot-worker"; // [SCOPE 159 / T026d]
+import { createChildTaskRunUnit, type WorkerStep } from "./autopilot-children"; // [SCOPE 159 / T026] T026f
+import { loadTaskModelRouter, taskRouteInput } from "./autopilot-task-model"; // [SCOPE 159 / T026] model per task helper
+import { AUTOPILOT_UNIT_MODEL } from "./autopilot-unit-runner"; // [SCOPE 159 / T026d]
+import { nodeScopeImpactRunner } from "./autopilot-skip"; // [SCOPE 159 / T026d]
 import { buildPanel, writePanelSnapshot, type GateInput, type WorkerInput } from "./room-view"; // [SCOPE 159 / T018]
 import { ActivityTracker, type ActivityKind } from "./agent-activity"; // [SCOPE 159 / T018] what the agent received and is doing
 import { NOT_RECORDED_NOTE, notRecordedRelay } from "./decision-reply"; // [SCOPE 159 / T005]
 import { GateRaisers, WorkerRegistry, type WorkerIdentity } from "./worker-identity"; // [SCOPE 159 / T006]
 import type { ContractResult, RoomMessage, SenderStamp } from "../../../common-room/src/index"; // [SCOPE 159 / T004]
-import { resolveCommand } from "./command-set"; // [SCOPE 159 / T022]
+import { parseAgents, resolveCommand } from "./command-set"; // [SCOPE 159 / T022] [SCOPE 159 / T026a]
 import { CommandLane, createCommandLogger, LANE_PUSH_NOTE } from "./command-lane"; // [SCOPE 159 / T022]
 import { RUN_IN_PROGRESS_LINE } from "./command-lane"; // [SCOPE 159 / T024]
 import { statusFromBridge } from "./status-source"; // [SCOPE 159 / T023]
+import { decideSessionStart, parseSessionStart, type ParsedSessionStart } from "./kain-session-start"; // [SCOPE 163 / T012]
+import { fetchProjectAgentSettings } from "./agent-mode"; // [SCOPE 163 / T012]
+import { knowledgeRoomLine, PROJECT_KNOWLEDGE_MS, publishProjectKnowledge } from "./project-knowledge-docs"; // [SCOPE 163 / T008]
+import { formatQuestionPush, KainPresence, RoomSummary, shouldPushQuestion, type ChoiceQuestion } from "./kain-forward"; // [SCOPE 163 / T009]
 import type { StatusMemory, StatusQuestion } from "./status-summary"; // [SCOPE 159 / T023]
 
 // [SCOPE 134 / T018] One yes/no parser, used by BOTH the operator-initiated push
@@ -132,6 +142,9 @@ const STATUS_REFRESH_MS = 2_000; // [SCOPE 159 / T023] how often the status memo
 // MODIFIED-BY: [SCOPE 159 / T022] — arms the local command lane (.wxai/command/) beside the hand-off watcher in project-agent mode (FR-095)
 // MODIFIED-BY: [SCOPE 159 / T023] — starts the status snapshot refresh beside the command lane (FR-096)
 // MODIFIED-BY: [SCOPE 159 / T024] — the connect-time devplan list starts and is saved through startDevplanList, the same path as the "autopilot" command (FR-097)
+// MODIFIED-BY: [SCOPE 163 / T012] — a K.A.I.N. Session Start marker is read before every gate and starts work only when idle with Allow remote on (FR-009)
+// MODIFIED-BY: [SCOPE 163 / T008] — keeps the Application and Features documents and the capability index current, on connect and on a timer (FR-007)
+// MODIFIED-BY: [SCOPE 163 / T009] — keeps a masked rolling summary of its room posts for K.A.I.N.'s STATUS and posts a waiting question with choices at once while K.A.I.N. is connected (FR-008, Amendment B)
 // Outbound relay (session -> room) is the handler set passed to BridgeSession; inbound
 // routing (room -> session) is onRoomMessage. Connect announce on first 'connected'
 // (FR-002), disconnect notice on shutdown (FR-009). Concise by default: assistant text
@@ -162,6 +175,8 @@ export interface RemoteBridgeOptions {
   roomLinkLogger?: Logger;
   /** [SCOPE 159 / T004] One-release switch: keep the old inbound path (a waiting list takes any text). FR-017. */
   oldInboundPath?: boolean;
+  /** [SCOPE 163 / T009] The project's shareStatus setting (SPEC-155). Off: no room summary and no question push for K.A.I.N. Absent: on. */
+  shareStatus?: boolean;
 }
 
 export class RemoteBridge {
@@ -204,6 +219,11 @@ export class RemoteBridge {
   // next room message IS the owner's answer (same shape as pendingAutopilotGate above: holds the
   // scope so resolvePendingSkipCascade can persist the decision against the right record).
   private pendingSkipCascade?: { scopeNum: string; title: string };
+  // [SCOPE 163 / T009] When K.A.I.N. last sent STATUS or Session Start, the masked rolling summary
+  // of this bridge's room posts, and the waiting question last posted for K.A.I.N. (FR-008).
+  private readonly kainPresence = new KainPresence();
+  private readonly roomSummary = new RoomSummary();
+  private lastPushedQuestion?: object;
   // [SCOPE 134 / T019] Who answered the last gate prompt, for the audit record. Set by
   // resolvePendingApproval immediately before it resolves, read by onDecision after.
   private lastDecider?: string;
@@ -226,6 +246,8 @@ export class RemoteBridge {
   // so the heartbeat never reports "paused" until a pause mechanism exists. Lives only for the
   // duration of a run — started in runAutopilotPipeline, stopped in its `finally`.
   private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private knowledgeTimer?: ReturnType<typeof setInterval>; // [SCOPE 163 / T008]
+  private knowledgeRunning = false; // [SCOPE 163 / T008]
   private heartbeatPostedScopes: string[] = [];
   private lastFullSummaryDate?: string;
   // [SCOPE 154 / T008] END
@@ -400,6 +422,10 @@ export class RemoteBridge {
         });
         this.commandLane.start();
         this.startStatusRefresh(); // [SCOPE 159 / T023] the local "status" reads the panel snapshot (FR-096)
+        // [SCOPE 163 / T008] Application, Features and the capability index: now, then on a timer (FR-007).
+        void this.refreshProjectKnowledge();
+        this.knowledgeTimer = setInterval(() => void this.refreshProjectKnowledge(), PROJECT_KNOWLEDGE_MS);
+        this.knowledgeTimer.unref?.();
       }
     }
   }
@@ -861,6 +887,20 @@ export class RemoteBridge {
     }
     const m = { replayed: msg.replayed, isAgent: msg.roomAgent === true, authorId: msg.authorId };
     if (this.consumeSelfEcho(text)) return;
+    // [SCOPE 163 / T012] A K.A.I.N. Session Start marker is read here, before every gate, list,
+    // decision and control handler, so it can never answer a waiting question (FR-009). A replayed
+    // one is history and starts nothing. A person's or a local "session start" is ordinary text.
+    if (msg.roomAgent === true) {
+      const sessionStart = parseSessionStart(text);
+      if (sessionStart) {
+        if (!m.replayed) this.kainPresence.seen(Date.now()); // [SCOPE 163 / T009] connected (FR-008)
+        if (!m.replayed) void this.handleSessionStart(sessionStart);
+        return;
+      }
+      // [SCOPE 163 / T009] K.A.I.N.'s STATUS marks it connected for an hour, whatever handles the
+      // word below (FR-008, DQ-14). Marking it answers nothing; a replayed STATUS renews nothing.
+      if (!m.replayed && resolveCommand(text)?.name === "status") this.kainPresence.seen(Date.now());
+    }
     // [SCOPE 144 / T026] A replayed message is discussion only: it settles no gate, decision or
     // control word, and the gate it might have answered is re-asked on reconnect (FR-020).
     if (m.replayed) {
@@ -944,7 +984,7 @@ export class RemoteBridge {
     // could never tell the owner's answer from the supervisor's.
     // [SCOPE 144 / T010] A person's reply is checked against the Room Approvers first (FR-008).
     if (this.handleDecision(text, m.isAgent ? from : "owner", m.isAgent ? undefined : (m.authorId ?? ""))) return;
-    if (this.handleControl(text)) return;
+    if (this.handleControl(text, msg.roomAgent === true)) return; // [SCOPE 163 / T009] K.A.I.N.'s STATUS gets the room summary
     if (!this.session) {
       console.log("[bridge] message before session ready — ignored:", text.slice(0, 60));
       return;
@@ -961,6 +1001,7 @@ export class RemoteBridge {
       const sent = this.intake.submit(text, standing);
       // [SCOPE 159 / T020] "run devplan" is a command, not a prompt: the developer or a person on the Project's user list gets the list and it waits for go; KAIN starts it at once (FR-061).
       if (sent === "queued" && this.autopilot && isRunDevplan(text)) {
+        if (!this.autopilotRunAbort) this.autopilot.agents = parseAgents(text) ?? this.autopilot.agents; // [SCOPE 159 / T026a] FR-100
         this.intake.next();
         this.intake.finish();
         void this.runDevplanCommand(standing);
@@ -989,6 +1030,78 @@ export class RemoteBridge {
       () => relay("discussion"),
     );
   }
+
+  // [SCOPE 163 / T012] BEGIN — K.A.I.N. Session Start (FR-009, Amendment A)
+  /**
+   * One K.A.I.N. Session Start marker. Allow remote is read from the server now, not from the
+   * connect-time copy; a failed read refuses. The state is read after that call, so a turn that
+   * began meanwhile refuses with "session already running". Every refusal starts nothing.
+   */
+  private async handleSessionStart(parsed: ParsedSessionStart): Promise<void> {
+    let allowRemote: boolean | undefined;
+    const cfg = this.opts.projectAgentConfig;
+    if (cfg) {
+      try {
+        allowRemote = (await fetchProjectAgentSettings(cfg)).allowRemote;
+      } catch {
+        allowRemote = undefined;
+      }
+    }
+    const decision = decideSessionStart(parsed, {
+      state: this.connectionState(),
+      hasSession: !!this.session,
+      devplanAvailable: !!this.autopilot,
+      allowRemote,
+    });
+    await this.post(decision.line);
+    if (decision.action === "refuse") return;
+    if (decision.action === "start_devplan") {
+      await this.runDevplanCommand("kain");
+      return;
+    }
+    const sent = this.intake.submit(decision.prompt, "kain");
+    if (sent === "queued") {
+      this.intake.next();
+      this.intake.finish();
+    }
+    if (!this.session) return;
+    if (this.handoffGuard?.active) {
+      this.heldDuringHandoff.push(decision.prompt);
+      return;
+    }
+    this.turnActive = true;
+    this.session.send(decision.prompt);
+  }
+  // [SCOPE 163 / T012] END
+
+  // [SCOPE 163 / T008] BEGIN — keep the Project knowledge documents current (FR-007, Amendment A)
+  /**
+   * Regenerate Application and Features from the specs and save what changed, then say so in the
+   * room. Not connected (no agent or no token holder) writes nothing. One run at a time; a failure
+   * is reported once in the room without any token or body text and retried on the next tick.
+   */
+  private async refreshProjectKnowledge(): Promise<void> {
+    const agent = this.opts.agent;
+    const tokens = this.tokens;
+    if (!agent || !tokens || this.knowledgeRunning || this.tornDown) return;
+    this.knowledgeRunning = true;
+    try {
+      const result = await publishProjectKnowledge({
+        root: this.opts.cwd,
+        projectName: this.opts.projectName,
+        projectId: agent.projectId,
+        mcpUrl: agent.mcpUrl,
+        withToken: (call) => tokens.withToken(call),
+      });
+      const line = knowledgeRoomLine(result);
+      if (line) await this.post(line);
+    } catch (err) {
+      await this.post(`Project knowledge for K.A.I.N. could not be saved (${(err as Error).message.slice(0, 160)}). It is retried later.`);
+    } finally {
+      this.knowledgeRunning = false;
+    }
+  }
+  // [SCOPE 163 / T008] END
 
   // [SCOPE 159 / T020] BEGIN — "run devplan" (FR-061)
   // MODIFIED-BY: [SCOPE 159 / T024] — "autopilot" starts and saves the list through startDevplanList, the connect-time path (FR-097)
@@ -1020,7 +1133,7 @@ export class RemoteBridge {
     let found: readonly StartupScope[] | null | undefined;
     if (ap.isAwaitingGo) {
       found = ap.pendingScopes;
-      if (found && found.length > 0) await this.post(formatStartupList([...found]));
+      if (found && found.length > 0) await this.post(formatStartupList([...found], ap.agents)); // [SCOPE 159 / T026a]
     } else {
       const result = await ap.start();
       found = ap.isAwaitingGo ? ap.pendingScopes : result;
@@ -1127,7 +1240,8 @@ export class RemoteBridge {
   // MODIFIED-BY: [SCOPE 149 / T007] — STOP lifts the handoff guard and drops what it held (FR-007)
   // MODIFIED-BY: [SCOPE 159 / T022] — the words come from the one command list (command-set.ts), so the room and the local lane resolve them alike (FR-095)
   // MODIFIED-BY: [SCOPE 159 / T023] — STATUS posts the one status builder's text; the old status line is gone (FR-096)
-  private handleControl(text: string): boolean {
+  // MODIFIED-BY: [SCOPE 163 / T009] — K.A.I.N.'s STATUS reply carries the masked room summary while sharing is on (FR-008, Amendment B)
+  private handleControl(text: string, fromKain = false): boolean {
     // [SCOPE 159 / T022] Whole message, any casing, an optional trailing "." or "!". The answers
     // (go, no, skip), the Autopilot words and the transfer resolve too, and fall to default here.
     switch (resolveCommand(text)?.name) {
@@ -1150,7 +1264,17 @@ export class RemoteBridge {
         if (!this.pendingAutopilotGate) this.bringBackParkedQuestion();
         const now = new Date();
         this.publishPanel(now);
-        void this.post(statusFromBridge(this.opts.cwd, this.statusMemory(), now).join("\n"));
+        const status = statusFromBridge(this.opts.cwd, this.statusMemory(), now).join("\n");
+        // [SCOPE 163 / T009] K.A.I.N. pulls the room summary with its STATUS (FR-008). The reply
+        // already carries any waiting question, so that question is not pushed again. The reply is
+        // kept out of the summary itself, so summaries never nest.
+        if (fromKain && this.kainSharing()) {
+          this.lastPushedQuestion = this.pendingChoiceQuestion()?.ref ?? this.lastPushedQuestion;
+          const summary = this.roomSummary.render();
+          void this.post(summary ? `${status}\n\n${summary}` : status, false);
+          return true;
+        }
+        void this.post(status);
         return true;
       }
       // [SCOPE 154 / T009] PAUSE/RESUME an active Autopilot run (FR-008). Outside a run these
@@ -1751,17 +1875,94 @@ export class RemoteBridge {
     this.autopilotRequeueWhenParked.clear();
     process.stdout.write(`[autopilot] pipeline starting — ${units.length} unit(s)\n`);
     try {
-      const rawRunUnit = createAutopilotUnitRunner({
-        repoRoot: this.opts.cwd,
-        mcpUrl: agent.mcpUrl,
-        mcpToken: agent.mcpToken,
-        signal: abort.signal,
-        // [SCOPE 154 / T015] FR-017: with "go debug" / verbose on, every step of the unit's session posts.
-        onMessage: (msg) => {
-          if (!this.verbose) return;
-          for (const line of describeUnitMessage(msg)) void this.post(line);
+      // MODIFIED-BY: [SCOPE 159 / T026d] — one Worker per scope in its own worktree, in constant contact with the Manager (FR-100)
+      const worktrees = new WorktreeService(this.opts.cwd);
+      const monitor = new WorkerMonitor();
+      const leftovers = worktrees.cleanLeftovers();
+      if (leftovers.length > 0) void this.post(`Autopilot: cleaned worktree folders a crashed run left for SCOPE-${leftovers.join(", SCOPE-")}. Their branches are kept.`);
+      const modelFor = await loadModelRouter(this.opts.cwd, AUTOPILOT_UNIT_MODEL);
+      const taskModel = await loadTaskModelRouter(this.opts.cwd, AUTOPILOT_UNIT_MODEL); // [SCOPE 159 / T026] each task helper's own model
+      const warned = new Set<string>();
+      const sweep = setInterval(() => {
+        if (this.autopilotRunAbort !== abort) {
+          clearInterval(sweep);
+          return;
+        }
+        for (const scope of monitor.unhealthy()) {
+          if (warned.has(scope)) continue;
+          warned.add(scope);
+          void this.post(`Autopilot: SCOPE-${scope} Worker has gone silent. It shows unhealthy on the Parallel Agents panel.`);
+        }
+      }, 30_000);
+      sweep.unref();
+      const rawRunUnit = createWorkerRunUnit({
+        worktrees,
+        monitor,
+        post: (m) => void this.post(m),
+        modelFor,
+        project: this.opts.projectName ?? "",
+        onStart: (u, path) => this.unitTrace.start(u, path), // [SCOPE 159 / T026d] panel row carries the Worker's real worktree
+        makeRunner: (ctx) => {
+          // The Worker stops when the whole run stops OR the Manager stops this Worker.
+          const both = new AbortController();
+          for (const s of [abort.signal, ctx.signal]) {
+            if (s.aborted) both.abort();
+            else s.addEventListener("abort", () => both.abort(), { once: true });
+          }
+          // [SCOPE 159 / T026] T026f: a plan session, then each spec's open tasks through child helpers in this worktree.
+          // A task helper runs on its own task's model (difficulty.mjs → tiers.mjs); plan and spec-wide steps keep the scope's.
+          const modelOf = (step: WorkerStep): string => {
+            if (step.kind !== "task") return ctx.model;
+            const pick = taskModel(taskRouteInput(step.text ?? "", step.files ?? []));
+            void this.post(`Autopilot: ${step.spec} ${step.task} → ${pick.difficulty}, ${pick.model}`);
+            return pick.model;
+          };
+          const stepRunner = (step: WorkerStep) =>
+            createAutopilotUnitRunner({
+              repoRoot: ctx.cwd,
+              mcpUrl: agent.mcpUrl,
+              mcpToken: agent.mcpToken,
+              model: modelOf(step),
+              signal: both.signal,
+              step,
+              // [SCOPE 154 / T015] FR-017: with "go debug" / verbose on, every step of the unit's session posts.
+              onMessage: (msg) => {
+                ctx.activity(stageOf(msg));
+                if (!this.verbose) return;
+                for (const line of describeUnitMessage(msg)) void this.post(line);
+              },
+            });
+          return createChildTaskRunUnit({
+            makeStepRunner: stepRunner,
+            readTasks: (spec) => {
+              try {
+                return readFileSync(join(ctx.cwd, "specs", spec, "tasks.md"), "utf8");
+              } catch {
+                return null;
+              }
+            },
+            post: (m) => {
+              ctx.activity();
+              void this.post(m);
+            },
+          });
         },
       });
+      // [SCOPE 159 / T026d] Who needs whom: scope-impact lists a scope's dependents; invert it for the units in this run.
+      const impact = nodeScopeImpactRunner(this.opts.cwd);
+      await Promise.all(
+        units.map(async (u) => {
+          try {
+            const r = await impact(u.num);
+            for (const d of r.found ? r.dependents : []) {
+              const dep = units.find((x) => x.num === d.scope);
+              if (dep) dep.dependsOn = [...(dep.dependsOn ?? []), u.num];
+            }
+          } catch {
+            /* no dependency data for this scope: it runs unconstrained */
+          }
+        }),
+      );
       // [SCOPE 154 / T009] Pause blocks here, between units — never mid-unit, so a paused run
       // never leaves a unit half-worked. runPipeline itself (autopilot-pipeline.ts) is shared
       // with the non-Autopilot pipeline-agent command, so pause is layered on in this wrapper
@@ -1771,7 +1972,6 @@ export class RemoteBridge {
           await new Promise((resolve) => setTimeout(resolve, 1000));
         }
         // MODIFIED-BY: [SCOPE 159 / T020] — each unit's start, park and finish feed the parallel status file and the run record (FR-081, FR-085)
-        this.unitTrace.start(unit);
         const result = await rawRunUnit(unit, {
           ...opts,
           resolveGate: async (scopeNum, question) => {
@@ -1802,6 +2002,7 @@ export class RemoteBridge {
       await runPipeline({
         units,
         runUnit,
+        agents: Math.max(1, Math.min(this.autopilot?.agents ?? 1, units.length)), // [SCOPE 159 / T026d] FR-100: clamped to the scopes left
         gateResolver,
         dependentsOf: nodeDependentsResolver(this.opts.cwd),
         projectName: this.opts.projectName, // [SCOPE 154 / T015] FR-016: park lines name the project
@@ -1890,6 +2091,7 @@ export class RemoteBridge {
     this.handoffQueue?.stop();
     this.commandLane?.stop(); // [SCOPE 159 / T022]
     if (this.statusRefresh) clearInterval(this.statusRefresh); // [SCOPE 159 / T023]
+    if (this.knowledgeTimer) clearInterval(this.knowledgeTimer); // [SCOPE 163 / T008]
     try {
       await this.post(`Claude on project ${this.opts.projectName} is disconnected`);
     } catch {
@@ -1899,7 +2101,8 @@ export class RemoteBridge {
     this.client.dispose();
   }
 
-  private async post(text: string): Promise<boolean> {
+  // MODIFIED-BY: [SCOPE 163 / T009] — each post (tool lines aside) goes into K.A.I.N.'s room summary unless told not to, and a newly waiting question with choices is posted for K.A.I.N. after it (FR-008)
+  private async post(text: string, inSummary = true): Promise<boolean> {
     // Posts are authored as the Claude agent server-side (isagent) and render on the left
     // as "🤖 Claude" — identical for every project. The content is therefore tagged with
     // the project name so a room shows which codebase is talking (config.postPrefix).
@@ -1912,8 +2115,72 @@ export class RemoteBridge {
     this.pruneSelfPosts(now);
     const ok = await this.client.send(text);
     if (!ok) console.error(`[bridge] failed to post: ${text.slice(0, 80)}`);
+    if (ok && inSummary) this.roomSummary.add(text); // [SCOPE 163 / T009] masked; tool lines skipped
+    this.pushWaitingQuestion(); // [SCOPE 163 / T009]
     return ok;
   }
+
+  // [SCOPE 163 / T009] BEGIN — the waiting question with choices, posted for K.A.I.N. (FR-008, Amendment B)
+  /** Sharing at the project (SPEC-155 shareStatus). Absent counts as on, the setting's default. */
+  private kainSharing(): boolean {
+    return this.opts.shareStatus !== false;
+  }
+
+  /**
+   * The one question with choices now waiting, in connectionState()'s precedence, with the skip
+   * cascade ahead of the list it belongs to. An agent gate counts only once its question is in the
+   * room (FR-021). Null when none waits.
+   */
+  private pendingChoiceQuestion(): ChoiceQuestion | null {
+    if (this.pendingPush) {
+      const p = this.pendingPush;
+      return { ref: p, text: `Push ${p.branch} to ${p.remote}?`, choices: ["CONFIRMED", "NO"] };
+    }
+    if (this.pendingApproval?.asked) {
+      const { action, toolName, detail } = this.pendingApproval.request;
+      return { ref: this.pendingApproval, text: `${action} via ${toolName}: ${detail}`, choices: ["CONFIRMED", "NO"] };
+    }
+    if (this.pendingAutopilotGate) {
+      const g = this.pendingAutopilotGate;
+      return { ref: g, text: `Autopilot, SCOPE-${g.scopeNum}: ${g.question}`, choices: ["<the answer>", "PARK"] };
+    }
+    if (this.pendingSkipCascade) {
+      const c = this.pendingSkipCascade;
+      return {
+        ref: c,
+        text: `SCOPE-${c.scopeNum} was skipped. Keep which of its dependents?`,
+        choices: ["keep <scope numbers>", "keep none"],
+      };
+    }
+    const ap = this.autopilot;
+    if (ap?.isAwaitingGo) {
+      const n = ap.pendingScopes?.length ?? 0;
+      // The schedule itself is the ref: a stable object, so a getter that builds a fresh list each
+      // call can never re-push. A later list pushes again because the ref is cleared while nothing waits.
+      return {
+        ref: ap,
+        text: `Autopilot startup list awaiting "go" (${n} scope${n === 1 ? "" : "s"})`,
+        choices: ["go", "no", "skip <scope number>"],
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Post a newly waiting question for K.A.I.N., once, only while it is connected and sharing is on.
+   * Not connected: nothing is posted and nothing is queued. It only tells; it settles nothing.
+   */
+  private pushWaitingQuestion(): void {
+    const q = this.pendingChoiceQuestion();
+    if (!q) {
+      this.lastPushedQuestion = undefined; // nothing waits: the next question is new
+      return;
+    }
+    if (!shouldPushQuestion(q, this.lastPushedQuestion, this.kainPresence.isConnected(Date.now()), this.kainSharing())) return;
+    this.lastPushedQuestion = q.ref;
+    void this.post(formatQuestionPush(q), false);
+  }
+  // [SCOPE 163 / T009] END
 
   // [SCOPE 102 / T005] Verbose token streaming: coalesce deltas into readable chunks so
   // the room gets near-real-time output without a message per token.

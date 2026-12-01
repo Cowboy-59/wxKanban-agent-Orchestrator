@@ -127,3 +127,154 @@ export function textFallbackLinks({ changedFiles, readText, files }) {
   return links;
 }
 // [SCOPE 137 / T007] END
+
+// [SCOPE 162 / T005] BEGIN — Profile-read declarations and calls for the Project Reference (SPEC-162 FR-003)
+// Reads a profile's `symbols` patterns. Never used for links: the Change Impact engine does not
+// call it. Strings and line comments are blanked first, so their text is never a declaration
+// or a call; line numbers are kept.
+const SYMBOL_CONTAINERS = new Set(['class', 'interface', 'struct', 'structure', 'enum', 'record', 'object', 'trait', 'module']);
+const SYMBOL_CALL_SKIP = new Set([
+  'if', 'elif', 'elsif', 'else', 'for', 'foreach', 'while', 'until', 'unless', 'switch', 'case', 'catch', 'return', 'def', 'function',
+  'func', 'fun', 'fn', 'sub', 'new', 'sizeof', 'typeof', 'nameof', 'lambda', 'using', 'lock', 'when', 'match', 'and', 'or', 'not', 'in',
+  'is', 'super', 'this', 'self', 'base', 'me', 'mybase', 'yield', 'await', 'throw', 'raise', 'assert', 'with', 'do', 'then', 'select',
+  'call', 'array', 'list', 'isset', 'empty', 'echo', 'require', 'include', 'go', 'defer', 'make', 'class', 'struct', 'interface',
+]);
+const SYMBOL_DQ = /\x22(?:\\.|[^\x22\\\n])*\x22/g;
+const SYMBOL_SQ = /\x27(?:\\.|[^\x27\\\n])*\x27/g;
+const SYMBOL_BT = /\x60[^\x60\n]*\x60/g;
+const SYMBOL_COMMENT = { hash: /#.*$/, slash: /\x2f\x2f.*$/, php: /(?:\x2f\x2f|#).*$/, vb: /(?:\x27|\bREM\s).*$/i };
+const SYMBOL_CALL = /\b([A-Za-z_]\w*)[ \t]*\(/g;
+
+const symbolTail = (t) => t.trim().split(/[.\\:]+/).filter(Boolean).pop() ?? '';
+
+function symbolCommentStyle(lang, lowerFile) {
+  if (lowerFile.endsWith('.vb')) return 'vb';
+  if (lang === 'python' || lang === 'ruby') return 'hash';
+  return lang === 'php' ? 'php' : 'slash';
+}
+
+function symbolCode(line, style) {
+  let s = line.replace(SYMBOL_DQ, '""');
+  if (style !== 'vb') s = s.replace(SYMBOL_SQ, '""').replace(SYMBOL_BT, '""');
+  return s.replace(SYMBOL_COMMENT[style], '');
+}
+
+/** Base types named after a declaration: `extends A implements B, C`, or a `: A, IB` list. */
+function symbolHeritage(rest) {
+  let r = (rest ?? '').replace(/\bwhere\b.*$/, '');
+  for (let i = 0; i < 6 && /[(<]/.test(r); i++) r = r.replace(/\([^()]*\)/g, '').replace(/<[^<>]*>/g, '');
+  const out = { extends: [], implements: [] };
+  const kw = /\b(extends|implements)\s+([\w.\\\s,]+?)(?=\s+(?:extends|implements)\b|\s*$)/g;
+  let any = false;
+  let m;
+  while ((m = kw.exec(r)) !== null) {
+    any = true;
+    for (const n of m[2].split(',')) if (symbolTail(n)) out[m[1]].push(symbolTail(n));
+  }
+  if (!any && /^\s*:/.test(r)) {
+    for (const n of r.replace(/^\s*:/, '').split(',')) {
+      const t = symbolTail(n);
+      if (t) (/^I[A-Z]/.test(t) ? out.implements : out.extends).push(t);
+    }
+  }
+  return out;
+}
+
+/**
+ * Declarations and calls in a file a profile reads, or null when no profile has `symbols`.
+ * Returns { lang, decls: [{ name, short, kind, line, parent, extends, implements }],
+ * calls: [{ fromLine, name, line }] }. A function inside a type is a method named
+ * `Type.name`; a call belongs to the nearest declaration above it.
+ */
+export function extractProfileSymbols(src, file) {
+  const p = profileFor(file);
+  if (!p?.symbols) return null;
+  const lower = file.toLowerCase();
+  const style = symbolCommentStyle(p.lang, lower);
+  const lines = src.split(/\r?\n/).map((l) => symbolCode(l, style));
+  const text = lines.join('\n');
+  const starts = [0];
+  for (let i = 0; i < lines.length - 1; i++) starts.push(starts[i] + lines[i].length + 1);
+  const lineAt = (off) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= off) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+
+  const byLine = new Map();
+  const heritageLines = [];
+  for (const pat of p.symbols) {
+    if (pat.ext && !lower.endsWith(pat.ext)) continue;
+    pat.re.lastIndex = 0;
+    let m;
+    while ((m = pat.re.exec(text)) !== null) {
+      if (m[0] === '') {
+        pat.re.lastIndex++;
+        continue;
+      }
+      const line = lineAt(m.index);
+      if (pat.heritageKind) {
+        heritageLines.push({ line, kind: m[pat.heritageKind].toLowerCase(), names: m[pat.heritage].split(',').map(symbolTail).filter(Boolean) });
+        continue;
+      }
+      if (byLine.has(line) || !m[pat.name]) continue;
+      const h = pat.heritage ? symbolHeritage(m[pat.heritage]) : { extends: [], implements: [] };
+      if (pat.extends && m[pat.extends]) h.extends.push(...m[pat.extends].split(',').filter((x) => !x.includes('=')).map(symbolTail).filter(Boolean));
+      byLine.set(line, {
+        short: m[pat.name],
+        kind: pat.kindGroup ? m[pat.kindGroup].toLowerCase() : pat.kind,
+        line,
+        indent: (m[1] ?? '').length,
+        parent: pat.parent ? m[pat.parent] : null,
+        ...h,
+      });
+    }
+  }
+
+  const decls = [];
+  const stack = [];
+  for (const d of [...byLine.values()].sort((a, b) => a.line - b.line)) {
+    while (stack.length && stack[stack.length - 1].indent >= d.indent) stack.pop();
+    const top = stack[stack.length - 1];
+    let kind = d.kind;
+    let parent = d.parent;
+    if (parent) kind = 'method';
+    else if (kind === 'function' && top && SYMBOL_CONTAINERS.has(top.kind)) {
+      kind = 'method';
+      parent = top.name;
+    }
+    const out = { name: parent ? `${parent}.${d.short}` : d.short, short: d.short, kind, line: d.line, parent, extends: d.extends, implements: d.implements };
+    decls.push(out);
+    stack.push({ ...out, indent: d.indent });
+  }
+  for (const h of heritageLines) {
+    const owner = decls.filter((d) => d.line < h.line && SYMBOL_CONTAINERS.has(d.kind)).pop();
+    if (owner) owner[h.kind === 'inherits' ? 'extends' : 'implements'].push(...h.names);
+  }
+
+  const calls = [];
+  const declAt = new Map(decls.map((d) => [d.line, d]));
+  let owner = null;
+  let next = 0;
+  lines.forEach((code, i) => {
+    const line = i + 1;
+    while (next < decls.length && decls[next].line <= line) owner = decls[next++];
+    if (!owner) return;
+    const own = declAt.get(line);
+    if (own && SYMBOL_CONTAINERS.has(own.kind)) return;
+    SYMBOL_CALL.lastIndex = 0;
+    let m;
+    while ((m = SYMBOL_CALL.exec(code)) !== null) {
+      const name = m[1];
+      if (SYMBOL_CALL_SKIP.has(name.toLowerCase()) || (own && name === own.short)) continue;
+      calls.push({ fromLine: owner.line, name, line });
+    }
+  });
+  return { lang: p.lang, decls, calls };
+}
+// [SCOPE 162 / T005] END
