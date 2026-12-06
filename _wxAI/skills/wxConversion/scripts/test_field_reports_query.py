@@ -373,5 +373,24 @@ def main():
     return 1 if failures else 0
 
 
+def test_a88ab588_result_columns_heading_is_read():
+    """Newer exports title the table 'Result columns'; every query read empty (292/292)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = os.path.join(tmp, "pre-convert"), os.path.join(tmp, "scopes")
+        os.makedirs(src)
+        body = _qry("QRY_Jobs", ["JobID", "Job.JobID ", "8-byte integer",
+                                 "Title", "Job.Title ", "Boolean"]).replace("Result items", "Result columns")
+        with open(os.path.join(src, "QRY_Jobs.qry.md"), "w", encoding="utf-8") as fh:
+            fh.write(body)
+        r2 = subprocess.run([sys.executable, os.path.join(HERE, "pcsoft-queries-to-scope.py"),
+                             "--src", src, "--out", out], capture_output=True, text=True,
+                            encoding="utf-8", env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        sec = _section(open(os.path.join(out, "QRY-queries-scope.md"), encoding="utf-8").read(),
+                       "QRY_Jobs")
+    assert "- `JobID` ← `Job.JobID`" in sec, (sec, r2.stderr)
+    assert "- `Title` ← `Job.Title`" in sec, (sec, r2.stderr)
+    assert "ZERO result columns" not in r2.stderr, r2.stderr
+
+
 if __name__ == "__main__":
     sys.exit(main())

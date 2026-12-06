@@ -101,15 +101,45 @@ export function loadSpecBundle(specsRoot: string, scope: string): SpecBundle {
 const TABLE_ROW_RE =
   /^\|\s*(\d+)\s*\|\s*(T\d+)[:\s.]+([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/;
 
+// Checkbox list form: `- [ ] T004 Title` / `- [x] **T039a** [P] Title`.
+const CHECKBOX_RE = /^\s*[-*]\s+\[([ xX])\]\s+\*{0,2}(T\d+[a-z]?)\*{0,2}[:\s.]+(.+?)\s*$/;
+// Heading form: `### T001 — Title` (detail sections; no status, read as todo).
+const HEADING_RE = /^#{2,4}\s+(T\d+[a-z]?)\b[:\s.—–-]*(.*?)\s*$/;
+const stripLead = (s: string): string => s.replace(/^[—–-]\s*/, "").trim();
+
 function parseTasks(body: string): SpecTask[] {
-  const tasks: SpecTask[] = [];
-  for (const line of body.split(/\r?\n/)) {
+  const lines = body.split(/\r?\n/);
+  const table: SpecTask[] = [];
+  for (const line of lines) {
     const m = line.match(TABLE_ROW_RE);
     if (!m) continue;
     const id = m[2] ?? "";
-    const title = (m[3] ?? "").trim();
+    const title = stripLead(m[3] ?? "");
     const status = (m[5] ?? "").trim();
-    tasks.push({ id, title, status, dependencies: [] });
+    table.push({ id, title, status, dependencies: [] });
+  }
+  // A task table is the canonical index; the `### Tnnn` sections beside it
+  // detail the same tasks, so reading both would double every id.
+  if (table.length > 0) return table;
+
+  // No table: checkbox lines (duplicates kept, so the batch's duplicate-id
+  // guard still fires), then headings for ids no checkbox named.
+  const tasks: SpecTask[] = [];
+  const seen = new Set<string>();
+  for (const line of lines) {
+    const m = line.match(CHECKBOX_RE);
+    if (!m) continue;
+    const id = m[2] ?? "";
+    seen.add(id);
+    tasks.push({ id, title: stripLead(m[3] ?? ""), status: m[1] === " " ? "todo" : "done", dependencies: [] });
+  }
+  for (const line of lines) {
+    const m = line.match(HEADING_RE);
+    if (!m) continue;
+    const id = m[1] ?? "";
+    if (seen.has(id)) continue;
+    seen.add(id);
+    tasks.push({ id, title: stripLead(m[2] ?? ""), status: "todo", dependencies: [] });
   }
   return tasks;
 }

@@ -36,7 +36,7 @@ distinguish "absent" from "unknown".
 | `automationRef` | string \| null | ✅ | `tests/integration/auth.signin.test.ts:88` or `tests/e2e/login-flow.spec.ts:12` once written; `null` before. |
 | `blockedReason` | string \| null | ✅ | Required when `automation` = `blocked` or `tier` = `not-testable`. |
 | `exemptions` | object[] | ✅ | Variants deliberately not instantiated: `{ variant, code, note }` with `code` ∈ `N/A-STATELESS`, `N/A-NO-AUTH`, `N/A-NO-PERSIST`, `N/A-SINGLE-PARTITION`, `N/A-READ-ONLY`, `DEFERRED-SPEC`, `DEFERRED-CAP`. Only on `happy` items. |
-| `clarificationId` | string \| null | ✅ | `CLAR-<nn>` when this item rests on ambiguous behavior. The item then asserts *observed* behavior and `title` says so. Must be filed via `project_submit_feedback` before the item ships. |
+| `clarificationId` | string \| null | ✅ | `CLAR-<nn>` when this item rests on ambiguous behavior. The item then asserts *observed* behavior and `title` says so. Must be recorded in the project's `testplanFindings` document (Clarifications section) before the item ships. A clarification is a question for the application's owner, never for the wxKanban queue. |
 | `rationale` | string \| null | ✅ | Why this item exists, when non-obvious (re-tiering, an odd partition, a compliance driver such as SOC 2 CC6.1). |
 | `tags` | string[] | ✅ | From the inventory `deps` plus `soc2`, `mutating`, `suite-level`, `parameterized`. |
 | `result` | object \| null | ✅ | `null` until executed; then `{ status, bucket, evidence, runId }`. `status` ∈ `pass` \| `fail` \| `skip` \| `blocked` \| `unresolved`; `bucket` ∈ `TEST-BUG` \| `CODE-BUG` \| `NOT-IMPLEMENTED` \| `SPEC-GAP` \| `UNRESOLVED` \| `null`. |
@@ -129,8 +129,8 @@ Rules for data items:
 }
 ```
 
-`feedbackRef` on a clarification is filled with the id returned by `project_submit_feedback` once
-the clarification is filed (see the insert mapping).
+`feedbackRef` on a clarification is filled with `<testplanFindings document id>#CLAR-<nn>` once the
+clarification is recorded in that document (see the insert mapping).
 
 ## Worked examples
 
@@ -390,10 +390,12 @@ and teardown rolls back.
 Items are filed into wxKanban through the orchestrator MCP tools. File clarifications **first**,
 then one task per item, then link each task to its spec, then upsert the plan/report docs.
 
-1. **Clarifications → `mcp__wxkanban__project_submit_feedback`.** Any item with
-   `requirementId: null` (or a `clarificationId`) has no provenance until its clarification is
-   filed. Submit the clarification, store the returned id in the clarification's `feedbackRef`, and
-   set the item's `clarificationId` to match.
+1. **Clarifications → the project's `testplanFindings` document** (`mcp__wxkanban__project_upsert_document`,
+   `doctype: "testplanFindings"`, titled `Test plan findings: <scope>`, Clarifications section).
+   Any item with `requirementId: null` (or a `clarificationId`) has no provenance until its
+   clarification is recorded there. Record it, store `<document id>#CLAR-<nn>` in the
+   clarification's `feedbackRef`, and set the item's `clarificationId` to match. Never send a
+   clarification to `project_submit_feedback`: that queue is for defects in wxKanban itself.
 2. **One task per item → `mcp__wxkanban__project_create_task`:**
 
    | Item field | Task field |
@@ -460,7 +462,7 @@ Refuse to hand over the artifacts until all of these hold:
    `kind` that unit carries in `inventory.json`, so `unitId` is that unit's `id` exactly; every non-null
    `requirementId` resolves to an `FR-###` in the referenced `specs/NNN-*/spec.md`.
 4. Every item with `requirementId: null` has a `clarificationId`, that clarification exists, and it
-   was filed via `project_submit_feedback` (its `feedbackRef` is set).
+   is recorded in the project's `testplanFindings` document (its `feedbackRef` is set).
 5. Every `happy` item's five variants are each instantiated or exempted with a code — none silent.
 6. Every `gate: "ui-flow"` item has a non-null `flow` with `startRoute`, `navAction`, `destRoute`,
    and `elements`; a non-null `backTo` has a matching back-navigation step; every non-ui-flow item

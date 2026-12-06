@@ -540,6 +540,10 @@ export class WorkflowEngine {
 			history: options['history'] as string | undefined,
 			specsRoot: options['specs-root'] as string | undefined,
 			legacyFile: options['legacy-file'] as string | undefined,
+			// Feedback eb1ffa02 (triage 2026-12-03 #26): `--files a.ts,b.ts` audits only those files.
+			files: typeof options['files'] === 'string'
+				? options['files'].split(',').map((file) => file.trim()).filter((file) => file !== '')
+				: undefined,
 		});
 		console.log(handlerResult.output);
 		const success = handlerResult.exitCode === 0;

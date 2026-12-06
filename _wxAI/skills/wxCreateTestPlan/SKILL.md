@@ -547,6 +547,9 @@ Plans, signoffs, findings, and items land in wxKanban via the orchestrator, not 
 
 - Plan, report, schema analysis & each signoff doc → `mcp__wxkanban__project_upsert_document`
   (non-empty `doctype`, e.g. `testplan` / `testreport` / `schemaanalysis` / `signoff`).
+  Give every plan, report and signoff its **own title** — e.g. `Test plan: <scope> <YYYY-MM-DD>`,
+  `Test plan: <scope> Amendment <X>`, `Smoke signoff: <scope>`, `CRUD signoff: <scope>`. The title
+  is part of the match key, so a reused title replaces the earlier document.
 - **Test items → `mcp__wxkanban__project_upsert_test_plan` (SCOPE-111).** One call carries the whole
   suite for the scope. This replaces the old one-task-per-item filing, which flattened every item into
   a task row with a single `results` column and threw the criteria away. Items are now first-class:
@@ -570,8 +573,10 @@ Plans, signoffs, findings, and items land in wxKanban via the orchestrator, not 
 
   Matching is on the immutable `itemKey`, so re-running updates in place and preserves accumulated
   results and signoffs. Task rows are optional cross-references now, not the storage.
-- **Clarifications Required** → `mcp__wxkanban__project_submit_feedback` **first**, before any item
-  that depends on one. An item with `requirementId: null` and no filed clarification has no provenance.
+- **Clarifications Required** → the project's `testplanFindings` document (Clarifications section)
+  **first**, before any item that depends on one. An item with `requirementId: null` and no recorded
+  clarification has no provenance. Clarifications are questions for the application's owner, so they
+  never go to `project_submit_feedback`.
 - `CODE-BUG` / `SPEC-GAP` findings, **schema-analysis findings** (unenforced FKs, missing/excessive
   indexes, orphans), and **DBA constraint gaps** (rules enforced only in app code) → **your own
   project**, never the vendor. See **Where findings go** below.

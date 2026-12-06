@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "fs";
-import { join, extname, relative } from "path";
+import { join, extname, relative, resolve, isAbsolute } from "path";
 import { LANGUAGE_MATRIX, isSuppressed } from "./language-matrix";
 import {
   parseFences,
@@ -46,6 +46,12 @@ export interface ScanOptions {
    * Defaults to true; set false to restore the pre-118 filesystem-only walk.
    */
   respectGitignore?: boolean;
+  /**
+   * Feedback eb1ffa02 (triage 2026-12-03 #26): scan only these files (root-relative or
+   * absolute) instead of walking the tree, so a pre-commit hook can audit what it stages.
+   * The ignore rules still apply; a listed file that does not exist is skipped.
+   */
+  onlyFiles?: string[];
 }
 
 import { loadGitignore, type GitignoreMatcher } from "./gitignore-matcher";
@@ -85,7 +91,7 @@ export function scanTree(opts: ScanOptions): AuditResult {
   // so a project with no .gitignore behaves exactly as before.
   const gitignore = opts.respectGitignore === false ? null : loadGitignore(root);
 
-  walk(root, root, ignore, gitignore, (absPath, relPath) => {
+  const visitFile = (absPath: string, relPath: string): void => {
     const ext = extname(absPath).toLowerCase();
     const entry = LANGUAGE_MATRIX[ext];
     if (!entry) return;
@@ -204,7 +210,29 @@ export function scanTree(opts: ScanOptions): AuditResult {
         });
       }
     }
-  });
+  };
+
+  if (opts.onlyFiles) {
+    for (const file of opts.onlyFiles) {
+      const abs = resolve(root, file);
+      const rel = relative(root, abs).replace(/\\/g, "/");
+      if (rel === "" || rel.startsWith("../") || isAbsolute(rel)) continue;
+      const parts = rel.split("/");
+      const ignored = parts.some((part, i) => {
+        const sub = parts.slice(0, i + 1).join("/");
+        return shouldIgnore(sub, ignore, part) || (gitignore?.ignores(sub, i < parts.length - 1) ?? false);
+      });
+      if (ignored) continue;
+      try {
+        if (!statSync(abs).isFile()) continue;
+      } catch {
+        continue;
+      }
+      visitFile(abs, rel);
+    }
+  } else {
+    walk(root, root, ignore, gitignore, visitFile);
+  }
 
   const summary: AuditSummary = {
     files: fileCount,

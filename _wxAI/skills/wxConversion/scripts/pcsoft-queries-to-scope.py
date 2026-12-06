@@ -60,6 +60,10 @@ def build_edges(links):
     return e
 
 
+# The result-table heading, in each wording PCSoft has printed.
+RESULT_HEADINGS = ("Result items", "Result columns")
+
+
 def block_after(lines, header, stops):
     """Return the lines between `header` and the next stop header."""
     return [l for blk in blocks_after(lines, header, stops) for l in blk]
@@ -280,7 +284,8 @@ def parse_query(path):
 
     # result items: records of (alias, origin Table.Col, type) — anchor on origin containing '.'
     ITEM_STOPS = {"Query parameters", "Advanced settings", "Image", "Additional information"}
-    blks = [b[:_sql_box_start(b)] for b in blocks_after(lines, "Result items", ITEM_STOPS)]
+    # Newer exports title the table "Result columns" (wxKanban a88ab588: 292/292 queries read empty).
+    blks = [b[:_sql_box_start(b)] for h in RESULT_HEADINGS for b in blocks_after(lines, h, ITEM_STOPS)]
     # The verbatim SQL box follows the Result-items table on the SAME page, and its lines are
     # shaped like origins ("SiteOwners.UniqueID AS UniqueID,"), so the walk ran straight off the
     # end of the table and kept pairing SQL line N with line N+1 as (alias, origin). It
@@ -309,7 +314,7 @@ def parse_query(path):
     # ("RecordDeleted  is equal to 0"), which is most of them, so queries read as unfiltered. Inside
     # the Selection-conditions block the comparison phrase is a safe anchor on its own; outside it,
     # keep requiring the qualifier so prose elsewhere on the page cannot become a condition.
-    cblk = block_after(lines, "Selection conditions", {"Result items", "Query parameters",
+    cblk = block_after(lines, "Selection conditions", {*RESULT_HEADINGS, "Query parameters",
                                                        "Advanced settings", "Image",
                                                        "Additional information"})
     for l in cblk:
@@ -453,12 +458,12 @@ def main():
         q["empty"] = False
         if q["cols"]:
             continue
-        if re.search(r"^\s*Result items\s*$",
+        if re.search(r"^\s*Result (?:items|columns)\s*$",
                      open(path, encoding="utf-8", errors="replace").read(), re.M):
             empty.append((q["name"], os.path.basename(path)))
             q["empty"] = True
     if empty:
-        print(f"queries-to-scope: !! {len(empty)} query/queries have a 'Result items' table in the "
+        print(f"queries-to-scope: !! {len(empty)} query/queries have a 'Result items'/'Result columns' table in the "
               "source but ZERO result columns were recovered:", file=sys.stderr)
         for name, fn in empty[:12]:
             print(f"      {name}  ({fn})", file=sys.stderr)

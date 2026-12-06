@@ -342,5 +342,14 @@ def main():
     return 1 if failures else 0
 
 
+def test_a88ab588_table_and_column_wording():
+    """WinDev Mobile prints 'Tables and Columns' and 'Columns of table <name>': 0 of 103 split."""
+    assert SPLIT.is_table_subsection("Tables and Columns")
+    assert SPLIT.is_table_subsection("Tables and columns")
+    assert SPLIT.recover_table_name("Columns of table Job_Spec\nCaption\nType") == "Job_Spec"
+    # Unchanged: a heading with no item/column word is not a table dump.
+    assert not SPLIT.is_table_subsection("Tables")
+
+
 if __name__ == "__main__":
     sys.exit(main())

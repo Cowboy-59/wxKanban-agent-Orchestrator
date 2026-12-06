@@ -112,44 +112,58 @@ export function dataLossIn(src) {
     const snippet = text.slice(index, index + 160).split(/;|\n\s*\n/)[0].replace(/\s+/g, ' ').trim().slice(0, 120);
     out.push({ kind, ...detail, line: lineAt(text, index), text: snippet });
   };
-  // Statement by statement, so "no WHERE" means none in the same statement.
+  // Feedback dcc52c5a / be169301: English in code strings ("Truncate the audit log before the
+  // run?", "Drop the unique constraint on email?") read as SQL and invented table "the". SQL
+  // keywords are written in one case; a sentence starts Title-case. So a match whose leading
+  // keyword is Title-case, or whose table/column name is an English filler word, is prose.
+  const PROSE_WORD = /^(?:the|a|an|this|that|these|those|it|its|all|any|each|every|them|some|my|our|your|their|to|of|and|or|before|after|now|first|then)$/i;
+  const prose = (m, ident) => (ident ? PROSE_WORD.test(ident) : false) || /^[A-Z][a-z]/.test(m[0]);
+  // Statement by statement, so "no WHERE" means none in the same statement. Every SQL match in
+  // the statement is judged, so a prose hit cannot hide real SQL after it in the same chunk.
   let start = 0;
   for (const stmt of text.split(';')) {
     const at = (re) => {
       re.lastIndex = 0;
       return re.exec(stmt);
     };
+    const each = (source, fn) => {
+      const re = new RegExp(source, 'gi');
+      let hit;
+      while ((hit = re.exec(stmt)) !== null) {
+        if (hit[0] === '') { re.lastIndex++; continue; }
+        if (!prose(hit, hit[1])) fn(hit);
+      }
+    };
     let m;
-    if ((m = at(new RegExp(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${IDENT}`, 'i')))) {
-      add('drop-table', start + m.index, { table: m[1] });
-    }
-    if ((m = at(/\b(?:DROP\s+(?:SCHEMA|DATABASE)|dropDatabase\s*\()\s*(?:IF\s+EXISTS\s+)?["'\x60[]?([\w.]*)/i))) {
-      add('drop-schema', start + m.index, { table: m[1] || null });
-    }
-    if ((m = at(new RegExp(`\\bTRUNCATE\\s+(?:TABLE\\s+)?${IDENT}`, 'i')))) {
-      add('truncate', start + m.index, { table: m[1] });
-    }
-    const alter = at(new RegExp(`\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${IDENT}`, 'i'));
-    if (alter) {
+    each(`\\bDROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${IDENT}`, (h) => add('drop-table', start + h.index, { table: h[1] }));
+    each(String.raw`\b(?:DROP\s+(?:SCHEMA|DATABASE)|dropDatabase\s*\()\s*(?:IF\s+EXISTS\s+)?["'\x60[]?([\w.]*)`,
+      (h) => add('drop-schema', start + h.index, { table: h[1] || null }));
+    each(`\\bTRUNCATE\\s+(?:TABLE\\s+)?${IDENT}`, (h) => add('truncate', start + h.index, { table: h[1] }));
+    each(`\\bALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?${IDENT}`, (alter) => {
       const table = alter[1];
-      const body = stmt.slice(alter.index + alter[0].length);
+      // The ALTER's own clauses only: up to the next ALTER TABLE in the chunk, so a DROP that
+      // belongs to a later statement (or a later sentence) is not pinned on this table.
+      const rest = stmt.slice(alter.index + alter[0].length);
+      const next = rest.search(/\bALTER\s+TABLE\b/i);
+      const body = next === -1 ? rest : rest.slice(0, next);
       const dropRe = /\bDROP\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?["\x60[]?(\w+)/gi;
       let d;
       while ((d = dropRe.exec(body)) !== null) {
-        if (NOT_A_COLUMN.test(d[1])) continue;
+        if (NOT_A_COLUMN.test(d[1]) || prose(d, d[1])) continue;
         add('drop-column', start + alter.index + alter[0].length + d.index, { table, column: d[1] });
       }
       const typeRe = /\bALTER\s+(?:COLUMN\s+)?["\x60[]?(\w+)["\x60\]]?\s+(?:SET\s+DATA\s+)?TYPE\b/gi;
       while ((d = typeRe.exec(body)) !== null) {
+        if (prose(d, d[1])) continue;
         add('column-type', start + alter.index + alter[0].length + d.index, { table, column: d[1] });
       }
-    }
-    if ((m = at(new RegExp(`\\bDELETE\\s+FROM\\s+${IDENT}`, 'i'))) && !/\bWHERE\b/i.test(stmt.slice(m.index))) {
-      add('mass-delete', start + m.index, { table: m[1] });
-    }
-    if ((m = at(new RegExp(`\\bUPDATE\\s+${IDENT}\\s+SET\\b`, 'i'))) && !/\bWHERE\b/i.test(stmt.slice(m.index))) {
-      add('mass-update', start + m.index, { table: m[1] });
-    }
+    });
+    each(`\\bDELETE\\s+FROM\\s+${IDENT}`, (h) => {
+      if (!/\bWHERE\b/i.test(stmt.slice(h.index))) add('mass-delete', start + h.index, { table: h[1] });
+    });
+    each(`\\bUPDATE\\s+${IDENT}\\s+SET\\b`, (h) => {
+      if (!/\bWHERE\b/i.test(stmt.slice(h.index))) add('mass-update', start + h.index, { table: h[1] });
+    });
     // Drizzle: db.delete(table) / db.update(table).set(...) with no .where( in the statement.
     // The receiver must look like a database handle, or Map.delete(key) would be a finding.
     const DB = String.raw`\b(?:db|tx|trx|database|\w+Db|\w+DB)\s*\.`;

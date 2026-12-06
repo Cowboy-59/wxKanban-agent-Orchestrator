@@ -6,6 +6,8 @@
 // even though .env has one, because tsx does not load .env on its own.
 import "dotenv/config";
 // [SCOPE 121 / T014] END
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ENGINE_IDS, resolveEngine, type EngineId } from "./core/engine.js";
 import type { DimensionId } from "./core/finding.js";
 import { partitionFindings } from "./core/finding.js";
@@ -54,6 +56,8 @@ export interface CliOptions {
   dryRun: boolean;
   deep: boolean;
   reportDir: string;
+  /** `--schema a,b` — declared-schema paths; absent → drizzle config, then defaults. */
+  schemaPaths?: string[];
 }
 
 function readFlags(argv: string[]): Map<string, string | true> {
@@ -115,6 +119,9 @@ export function parseArgs(argv: string[]): CliOptions {
     reportDir: typeof flags.get("report-dir") === "string"
       ? (flags.get("report-dir") as string)
       : "docs/db-analysis",
+    schemaPaths: typeof flags.get("schema") === "string"
+      ? (flags.get("schema") as string).split(",").map((p) => p.trim()).filter(Boolean)
+      : undefined,
   };
 }
 // [SCOPE 121 / T014] END
@@ -183,6 +190,36 @@ const SCHEMA_SOURCES: ReadonlyArray<{ label: string; path: string }> = [
   { label: "app", path: "src/db/schema" },
   { label: "mcp", path: "mcp-server/src/db/schema.ts" },
 ];
+
+type SchemaSource = { label: string; path: string };
+
+/**
+ * Feedback 2199bf4d: SCHEMA_SOURCES is wxKanban's own layout, so in a consumer
+ * project every source failed to resolve and the run refused. Resolution order:
+ * `--schema a,b` → the `schema:` entry of the project's drizzle config → the
+ * wxKanban defaults above. A glob entry (`./src/db/schema/*.ts`) is read as its
+ * directory, which is what loadSchemaModules walks.
+ */
+export function resolveSchemaSources(
+  explicit: string[] | undefined,
+  cwd: string = process.cwd(),
+): SchemaSource[] {
+  const toSource = (p: string, i: number): SchemaSource => {
+    const path = p.trim().replace(/^\.\//, "").replace(/\/\*\*?(?:\/\*)?\.[cm]?[jt]s$/, "");
+    return { label: i === 0 ? "app" : `schema${i + 1}`, path };
+  };
+  if (explicit && explicit.length > 0) return explicit.map(toSource);
+  // wxKanban's own layout keeps both of its sources, MCP mirror included.
+  if (SCHEMA_SOURCES.every((s) => existsSync(join(cwd, s.path)))) return [...SCHEMA_SOURCES];
+  for (const name of ["drizzle.config.ts", "drizzle.config.mts", "drizzle.config.js", "drizzle.config.mjs"]) {
+    const file = join(cwd, name);
+    if (!existsSync(file)) continue;
+    const m = /\bschema\s*:\s*(\[[^\]]*\]|["'`][^"'`]+["'`])/.exec(readFileSync(file, "utf8"));
+    const paths = m ? [...m[1]!.matchAll(/["'`]([^"'`]+)["'`]/g)].map((x) => x[1]!) : [];
+    if (paths.length > 0) return paths.map(toSource);
+  }
+  return [...SCHEMA_SOURCES];
+}
 
 /**
  * ADDITION (SCOPE-121 final wave, I3 — Important): `run()` is the single
@@ -259,7 +296,8 @@ export async function run(options: CliOptions, deps: RunDeps = defaultRunDeps): 
   // DeclaredSource[]. Task 5 shipped it returning { sources, unresolved }
   // instead, precisely so a moved or renamed schema file is reported
   // rather than silently dropped from the merge.
-  const { sources, unresolved } = await deps.loadSchemaModules(SCHEMA_SOURCES);
+  const schemaSources = resolveSchemaSources(options.schemaPaths);
+  const { sources, unresolved } = await deps.loadSchemaModules(schemaSources);
   for (const miss of unresolved) {
     console.error(
       `wxDBAnalyze: schema source "${miss.label}" (${miss.path}) was not ` +
@@ -279,7 +317,7 @@ export async function run(options: CliOptions, deps: RunDeps = defaultRunDeps): 
   // specific to wxKanban's own layout. Refuse rather than produce a
   // misleading report — and refuse before a connection to the (production)
   // target is ever opened.
-  if (unresolved.length > 0 && unresolved.length === SCHEMA_SOURCES.length) {
+  if (unresolved.length > 0 && unresolved.length === schemaSources.length) {
     console.error(
       "wxDBAnalyze: every declared schema source failed to resolve " +
         `(${unresolved.map((u) => `${u.label}: ${u.reason}`).join("; ")}). ` +

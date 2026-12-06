@@ -157,13 +157,16 @@ const DEP_PATTERNS = [
 ];
 
 /** Anything here means the unit can change state somewhere — always HIGH risk. */
-const MUTATION = /\bdb\s*\.\s*(insert|update|delete)\b|\bpool\s*\.\s*query\s*\(\s*[`'"]\s*(insert|update|delete)|\b(update|delete|complete|clear|fixup|set|push|create|revoke|invite|assign|archive)[A-Z]\w*\s*\(/;
+// Feedback 39c9df71 (triage 2026-12-03 #16): writes through a transaction or the scoped
+// client (`tx.insert`, `scoped.raw.update`) and service calls (`Service.create(`, `.save(`)
+// tiered LOW because only `db.` and `createFoo(`-style helpers were matched.
+const MUTATION = /\b(?:db|tx|trx|scoped(?:\s*\.\s*raw)?)\s*\.\s*(insert|update|delete|execute)\b|\bpool\s*\.\s*query\s*\(\s*[`'"]\s*(insert|update|delete)|\b(update|delete|complete|clear|fixup|set|push|create|revoke|invite|assign|archive)[A-Z]\w*\s*\(|\b[A-Z]\w*(?:Service|Repository|Repo|Model)\s*\.\s*(create|insert|save|upsert|update|delete|destroy|remove)\w*\s*\(|(?<!Object|Promise|Array|Reflect|Map|Set)\.\s*(save|upsert|destroy)\s*\(/;
 
 /** Security-sensitive surface — HIGH risk even when read-only. */
 const SECURITY = /secret|credential|password|passwordhash|token|jwt|bcrypt|authoriz|authent|requireRole|requireAuth/i;
 
 /** HTTP verbs that mutate — an Express route on one of these is HIGH risk by default. */
-const WRITE_VERBS = new Set(['post', 'put', 'patch', 'delete']);
+const WRITE_VERBS = new Set(['post', 'put', 'patch', 'delete', 'all']);
 
 function tagsFor(text) {
   return DEP_PATTERNS.filter(([, re]) => re.test(text)).map(([tag]) => tag);
@@ -343,6 +346,11 @@ for (const file of files) {
       const text = node.getText(sf);
       const deps = tagsFor(text);
       const mutates = WRITE_VERBS.has(verb) || MUTATION.test(text);
+      // 39c9df71: the risk tier must see the auth middleware too, not only the body's deps.
+      const routeDeps =
+        deps.includes('auth') || middleware.some((m) => /auth|requireAuth|requireRole/i.test(m))
+          ? [...new Set([...deps, 'auth'])]
+          : deps;
       push({
         id: `route:${verb.toUpperCase()} ${routePath}`,
         file: rel,
@@ -353,9 +361,9 @@ for (const file of files) {
         registeredBy: enclosing || null,
         signature: `(${middleware.join(', ')})`,
         middleware,
-        deps: deps.includes('auth') || middleware.some((m) => /auth|requireAuth|requireRole/i.test(m)) ? [...new Set([...deps, 'auth'])] : deps,
+        deps: routeDeps,
         mutates,
-        risk: riskFor({ text, name: routePath, deps, mutates }),
+        risk: riskFor({ text, name: routePath, deps: routeDeps, mutates }),
         loc: text.split('\n').length,
       });
       if (handler && handler.body) ts.forEachChild(handler.body, (c) => visit(c, `${verb.toUpperCase()} ${routePath}`));
@@ -422,8 +430,10 @@ for (const file of files) {
             : init && ts.isJsxExpression(init) && init.expression && ts.isStringLiteralLike(init.expression)
               ? init.expression.text
               : null;
-        if (val && val.startsWith('/')) {
-          const attr = node.name.getText(sf);
+        const attr = node.name.getText(sf);
+        // Feedback 6f1530a4 (triage 2026-12-03 #15): a catch-all `<Route path="*">` and nested
+        // relative paths (`path="settings"`) were dropped, so the inventory missed whole screens.
+        if (val && (val.startsWith('/') || (attr === 'path' && val.trim() !== ''))) {
           push({
             id: `flow:${attr} ${val}@${lineOf(sf, node)}`,
             file: rel,

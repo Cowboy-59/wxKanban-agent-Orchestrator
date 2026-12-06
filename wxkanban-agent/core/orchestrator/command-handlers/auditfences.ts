@@ -29,6 +29,8 @@ export interface AuditFencesOptions {
   appSchema?: string;
   /** Override the MCP schema file. */
   mcpSchema?: string;
+  /** Feedback eb1ffa02: audit only these files (e.g. the staged set) instead of the tree. */
+  files?: string[];
 }
 
 export interface AuditFencesHandlerResult {
@@ -68,7 +70,12 @@ export async function handleAuditFencesCommand(
 
   const legacyHashes = loadLegacyHashes(legacyFile);
   const taskIndex = buildTaskIdIndex(specsRoot);
-  let result = scanTree({ root, taskIndex, legacyHashes });
+  let result = scanTree({
+    root,
+    taskIndex,
+    legacyHashes,
+    onlyFiles: options.files?.map((file) => resolve(process.cwd(), file)),
+  });
   if (options.strict) {
     result = promoteWarningsToErrors(result);
   }

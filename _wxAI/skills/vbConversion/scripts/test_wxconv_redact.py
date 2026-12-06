@@ -542,6 +542,19 @@ def test_smuggled_redaction_is_idempotent():
     assert state.distinct_count == 1
 
 
+def test_keyed_literal_wrapped_across_lines():
+    # wxKanban a88ab588: a PDF export wrapped the API key literal over two lines after `sAPIKey=`.
+    text = 'sAPIKey=\n"AbCdEf01234\n56789XyZ"\nlabel=\n"Hello\nworld"\n'
+    out, found = rd.redact(text, rd.RedactionState())
+    assert "AbCdEf01234" not in out and "56789XyZ" not in out, out
+    assert len(found) == 1 and found[0].key == "apikey", found
+    # Not a credential key: prose wrapped inside a quoted caption is left alone.
+    assert '"Hello\nworld"' in out, out
+    # An unterminated quote must not swallow the page.
+    runaway = 'sPassword = "x\na\nb\nc\nd"'
+    assert rd.redact(runaway, rd.RedactionState())[0] == runaway
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

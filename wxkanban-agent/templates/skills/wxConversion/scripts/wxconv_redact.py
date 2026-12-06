@@ -167,6 +167,14 @@ KEYED_RE = re.compile(
     r"(?:" + _DECL_TAIL + r"|[\"']?\s*(?::=|=|:))\s*" + _QUOTED
 )
 
+# KEYED_RE with a value that may wrap over at most two line breaks (see _find_spans). Bounded so
+# an unterminated quote cannot swallow the rest of a page.
+_KEYED_WRAPPED_RE = re.compile(
+    r"(?i)(?P<key>" + _key_alternation() + r")(?:\.(?:Text|Value))?"
+    r"(?:" + _DECL_TAIL + r"|[\"']?\s*(?::=|=|:))\s*"
+    r"(?P<q>[\"'])(?P<val>[^\"'\r\n]{1,400}(?:\r?\n[^\"'\r\n]{1,400}){1,2})(?P=q)"
+)
+
 # A Mermaid erDiagram relationship: `fUserRole ||--o{ fUser : "RoleCode"`. The label after the
 # colon is the joining column, and an entity named fUser read as the key `user` followed by `:`,
 # so the ER diagram's own FK label was replaced with a credential token (wxKanban 0a922271). A
@@ -491,6 +499,15 @@ def _find_spans(text: str):
 
     mermaid = {text.count("\n", 0, r.start()) for r in _MERMAID_REL_RE.finditer(text)} \
         if "--" in text or ".." in text else set()
+    # A PDF export can wrap a long literal across lines: `sAPIKey=` / `"AbCd…` / `…XyZ"`. The
+    # one-line quoted pattern stops at the first line end, so the token survived conversion
+    # (wxKanban a88ab588). After a credential key only, let the value run over at most two line
+    # breaks; the whole wrapped literal becomes one token.
+    for m in _KEYED_WRAPPED_RE.finditer(text):
+        if "\n" in m.group("val") and _key_start_ok(text, m.start("key")):
+            if mermaid and text.count("\n", 0, m.start("key")) in mermaid:
+                continue
+            spans.append((m.start("val"), m.end("val"), m.group("key").lower()))
     for m in KEYED_RE.finditer(text):
         if m.group("val") and _key_start_ok(text, m.start("key")):
             if mermaid and text.count("\n", 0, m.start("key")) in mermaid:

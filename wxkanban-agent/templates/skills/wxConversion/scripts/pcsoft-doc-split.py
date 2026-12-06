@@ -109,12 +109,15 @@ def strip_header(page_text: str, project_name: str, page_no: int) -> str:
 
 # ---- element-key extraction per part -------------------------------------------------
 
-WRAPPER_SEGS = {"Data files and items", "Files and items", "Tables and items", "Analysis",
+WRAPPER_SEGS = {"Data files and items", "Files and items", "Tables and items", "Tables and Columns",
+                "Tables and columns", "Analysis",
                 "Database schema", "Project", "Page", "Query", "Set of procedures", "..."}
 
 # Breadcrumb subsection labels that mark a per-data-file structure dump. WinDev desktop docs
-# use "Files and items"; some WebDev variants use "Data files and items".
-TABLE_SUBSECTIONS = ("Data files and items", "Files and items", "Tables and items")
+# use "Files and items"; some WebDev variants use "Data files and items"; newer exports (WinDev
+# Mobile, wxKanban a88ab588) use "Tables and Columns".
+TABLE_SUBSECTIONS = ("Data files and items", "Files and items", "Tables and items",
+                     "Tables and Columns", "Tables and columns")
 
 # Exact-string matching against English cost one customer 48 tables: their export used a heading
 # variant not in the tuple, every data-file page fell through to the "schema" bucket, and the run
@@ -130,6 +133,8 @@ _DATAFILE_WORDS = (
     "fichero", "archivo",                      # es
     "datei", "datendatei",                     # de
     "arquivo", "ficheiro",                     # pt
+    # Newer PCSoft wording names a data file a TABLE (wxKanban a88ab588).
+    "table", "tableau", "tabla", "tabelle", "tabela",
     # it uses "file" (borrowed) - covered above
 )
 _ITEM_WORDS = (
@@ -138,6 +143,8 @@ _ITEM_WORDS = (
     "campo", "rubrica",                        # es / pt / it
     "element", "feld",                         # de
     "voce", "voci",                            # it
+    # ...and an item a COLUMN.
+    "column", "colonne", "columna", "spalte", "coluna", "colonna",
 )
 
 
@@ -241,6 +248,10 @@ ITEM_HEADER_RE = re.compile(
     re.I,
 )
 
+# Newer Table/Column wording puts the name LAST: "Columns of table <name>" (WinDev Mobile,
+# wxKanban a88ab588). A second pattern, because one regex cannot name the same group twice.
+ITEM_HEADER_NAME_LAST_RE = re.compile(r"^columns\s+of\s+(?:the\s+)?table\s+(?P<name>\S+)\s*$", re.I)
+
 
 # The Analysis "General information" page prints its counts as a block of labels followed by a
 # block of numbers, in the same order:
@@ -282,7 +293,7 @@ def declared_datafile_count(pages):
 def recover_table_name(body, max_lines=40):
     """Find the data-file name from a page body when the breadcrumb could not supply it."""
     for line in (body or "").split("\n")[:max_lines]:
-        m = ITEM_HEADER_RE.match(line.strip())
+        m = ITEM_HEADER_RE.match(line.strip()) or ITEM_HEADER_NAME_LAST_RE.match(line.strip())
         if m:
             return m.group("name")
     return None
