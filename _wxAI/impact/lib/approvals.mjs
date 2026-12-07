@@ -67,23 +67,31 @@ export function readPending(root, hash) {
   return readList(root, PENDING_FILE).find((p) => p.hash === hash) ?? null;
 }
 
-/** Record the developer's yes for one pending change. */
-export function grantApproval(root, { hash, files, actor, quote, dataLoss = false, now = Date.now() }) {
+/**
+ * Record the developer's yes for one pending change. With `window` (triage 2026-12-03 #12), the
+ * yes covers every change to the same files until it expires, not just this one; it is never
+ * granted for possible data loss (approve.mjs refuses), and never satisfies a data-loss check.
+ */
+export function grantApproval(root, { hash, files, actor, quote, dataLoss = false, window = false, now = Date.now() }) {
   const live = readList(root, APPROVALS_FILE).filter((a) => now - Date.parse(a.grantedAt) < APPROVAL_TTL_MS);
-  live.push({ hash, files, actor, quote, dataLoss, grantedAt: new Date(now).toISOString() });
+  live.push({ hash, files, actor, quote, dataLoss: window ? false : dataLoss, ...(window ? { window: true } : {}), grantedAt: new Date(now).toISOString() });
   writeList(root, APPROVALS_FILE, live);
 }
 
 /**
  * Use the approval for exactly this change: same files, same hash, not expired.
- * It is removed as it is used, so it cannot allow a second edit. Null when none.
+ * It is removed as it is used, so it cannot allow a second edit. Failing that, a live window
+ * approval whose files include every file of this change allows it and stays. Null when none.
  */
 export function consumeApproval(root, { hash, files, now = Date.now() }) {
   const list = readList(root, APPROVALS_FILE).filter((a) => now - Date.parse(a.grantedAt) < APPROVAL_TTL_MS);
-  const i = list.findIndex((a) => a.hash === hash && sameFiles(a.files, files));
+  const i = list.findIndex((a) => !a.window && a.hash === hash && sameFiles(a.files, files));
   if (i < 0) {
     writeList(root, APPROVALS_FILE, list);
-    return null;
+    const w = list.find((a) => a.window && files.length > 0 && files.every((f) => a.files.includes(f)));
+    if (!w) return null;
+    writeList(root, PENDING_FILE, readList(root, PENDING_FILE).filter((p) => p.hash !== hash));
+    return { ...w, dataLoss: false };
   }
   const [approval] = list.splice(i, 1);
   writeList(root, APPROVALS_FILE, list);

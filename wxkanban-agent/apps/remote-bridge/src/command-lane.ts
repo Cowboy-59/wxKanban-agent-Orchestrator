@@ -1,7 +1,7 @@
 import { join } from "path";
 import { unlinkSync } from "fs";
 import pino, { type DestinationStream, type Logger } from "pino";
-import { formatCommandList, normalizeCommandText, resolveCommand, type CommandEntry } from "./command-set";
+import { formatCommandList, normalizeCommandText, resolveCommand, type CommandEntry, type LocalRoute } from "./command-set";
 import { HandoffWatcher, type HandoffFile, type WatchFormat } from "./handoff-watch";
 import { handoffFileName, projectAgentLive, writeOne } from "./handoff-writer";
 import { logHandoff } from "./handoff-log";
@@ -9,8 +9,10 @@ import { statusFromDisk } from "./status-source"; // [SCOPE 159 / T023]
 import { readStatusMemory } from "./status-source"; // [SCOPE 159 / T024]
 import { loadAutopilotState } from "./autopilot-skip"; // [SCOPE 159 / T024]
 import { formatStartupList, NO_DEVPLAN_MESSAGE, NOTHING_TO_DO_MESSAGE } from "./autopilot-startup"; // [SCOPE 159 / T024]
+import { currentWorkLines, helpLines, sessionAnswerFromDisk, summaryLines } from "./session-line"; // [SCOPE 165 / T004, T005]
 
 // [SCOPE 159 / T022] BEGIN — The local command lane: folder, file format and the Project Agent's watcher (FR-095)
+// MODIFIED-BY: [SCOPE 165 / T003] — "session" is never handed to the agent from the lane: locally you are in the session (FR-004)
 //
 // The local Claude session's one way into the running Project Agent. The session runs
 // bin/agent-command.mjs with a listed command; the writer drops one small file into
@@ -135,7 +137,8 @@ export class CommandLane {
       return;
     }
     // The transfer keeps its own rule, and a room-only word is never typed locally.
-    if (entry.local === "transfer-rule" || entry.local === "room-only") {
+    // [SCOPE 165 / T003] Nor is "session": locally you are already in the session (FR-004).
+    if (entry.local === "transfer-rule" || entry.local === "room-only" || entry.local === "in-session") {
       this.log("dropped", "not-for-lane");
       return;
     }
@@ -147,6 +150,9 @@ export class CommandLane {
 
 // [SCOPE 159 / T022] BEGIN — The session's writer: --list, one command, one line, nothing written unless the agent runs (FR-095)
 // MODIFIED-BY: [SCOPE 159 / T023] — "status" is answered here from disk by the one status builder, agent up or down, and may print several lines (FR-096)
+// MODIFIED-BY: [SCOPE 165 / T003] — "session" typed locally prints "You're in the session" and writes nothing (FR-004)
+// MODIFIED-BY: [SCOPE 165 / T004] — "help" is answered here: exactly the --list lines (FR-012)
+// MODIFIED-BY: [SCOPE 165 / T005] — "summary" and "current work" are answered here from disk by the room's builders, agent up or down (FR-001, FR-002)
 // MODIFIED-BY: [SCOPE 159 / T024] — go, no and skip with nothing waiting, and autopilot during a run, print one line and write nothing; the autopilot wait lives in agentCommand (FR-097)
 
 export const NOT_RUNNING_LINE =
@@ -181,12 +187,14 @@ export interface AgentCommandResult {
   lines: string[];
 }
 
-const NOT_FOR_LANE_LINES: Record<"push-rule" | "transfer-rule" | "room-only", (c: CommandEntry) => string> = {
+const NOT_FOR_LANE_LINES: Record<Exclude<LocalRoute, "lane">, (c: CommandEntry) => string> = {
   "push-rule": () =>
     "push is not sent to the Project Agent: the local session keeps its own git push rule (_wxAI/rules/git.md). In the room, push asks a person for CONFIRMED. Nothing was written.",
   "transfer-rule": () =>
     "transfer to agent has its own rule: follow _wxAI/rules/transfer.md (bin/transfer-to-agent.mjs). Nothing was written.",
   "room-only": (c) => `${c.name} is typed in the room only. Nothing was written.`,
+  // [SCOPE 165 / T003] FR-004: typed locally, "session <text>" is already in the session.
+  "in-session": () => "You're in the session: type the work here. session <text> is for the room. Nothing was written.",
 };
 
 /**
@@ -199,6 +207,14 @@ function localAnswer(entry: CommandEntry, deps: AgentCommandDeps): AgentCommandR
     // STATUS uses), filled from disk. Exit 0 whether the agent runs or not; nothing is written.
     case "status":
       return { code: AGENT_COMMAND_EXIT.sent, lines: statusFromDisk(deps.repoRoot, (deps.now ?? (() => new Date()))(), deps.pidAlive) };
+    // [SCOPE 165 / T004] "help": exactly what --list prints; the local session is not gated by Allow remote.
+    case "help":
+      return { code: AGENT_COMMAND_EXIT.sent, lines: helpLines() };
+    // [SCOPE 165 / T005] "summary" / "current work": the room's builders, filled from disk. Nothing is written.
+    case "summary":
+      return { code: AGENT_COMMAND_EXIT.sent, lines: summaryLines(sessionAnswerFromDisk(deps.repoRoot)) };
+    case "current work":
+      return { code: AGENT_COMMAND_EXIT.sent, lines: currentWorkLines(sessionAnswerFromDisk(deps.repoRoot)) };
     default:
       return null;
   }

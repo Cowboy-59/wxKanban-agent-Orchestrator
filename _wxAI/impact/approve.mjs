@@ -11,6 +11,8 @@
 //
 // An approval allows the SAME edit, retried once, within 30 minutes. A different
 // edit, or the same file changed differently, is checked again from scratch.
+// Add --window only when the developer approved a whole set of changes to these files: their
+// yes then covers every change to the same files for 30 minutes. Never with --data-loss.
 
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -34,7 +36,7 @@ function whoAmI(root) {
   return process.env.USER ?? process.env.USERNAME ?? 'developer';
 }
 
-export async function approve({ root, hash, answer, quote, dataLoss = false, actor = whoAmI(root), send = null }) {
+export async function approve({ root, hash, answer, quote, dataLoss = false, window = false, actor = whoAmI(root), send = null }) {
   if (!hash || !['approve', 'decline'].includes(answer) || !quote?.trim()) {
     return { ok: false, code: 2, message: 'Need --hash, --answer approve|decline, and --quote with the developer\'s words.' };
   }
@@ -50,7 +52,11 @@ export async function approve({ root, hash, answer, quote, dataLoss = false, act
       message: 'This change was flagged as possible data loss. Tell the developer exactly what may be lost, and record their approval with --data-loss only if they agree to that.',
     };
   }
-  if (answer === 'approve') grantApproval(root, { hash, files: pending.files, actor, quote: quote.trim(), dataLoss });
+  // Triage 2026-12-03 #12: --window lets one yes cover a set of changes to the same files.
+  if (answer === 'approve' && window && (stops || dataLoss || pending.reason === 'data-loss')) {
+    return { ok: false, code: 2, message: 'A window never covers possible data loss. Record this approval without --window.' };
+  }
+  if (answer === 'approve') grantApproval(root, { hash, files: pending.files, actor, quote: quote.trim(), dataLoss, window });
 
   const projectId = projectIdFor(root);
   let logged = { sent: false, queued: false, skipped: 'no wxKanban project id configured' };
@@ -66,15 +72,18 @@ export async function approve({ root, hash, answer, quote, dataLoss = false, act
       hash,
     });
     event.metadata.quote = quote.trim().slice(0, 500);
+    if (window && answer === 'approve') event.metadata.window = { files: pending.files, minutes: 30 };
     if (stops) event.metadata.dataLoss = pending.report.classification.dataLoss;
     logged = await recordAgreement(root, event, send ?? mcpSender(mcpConnection(root)));
   }
   return {
     ok: true,
     code: 0,
-    message: answer === 'approve'
-      ? `Approved. Retry the same edit now; the approval is used once and expires in 30 minutes.`
-      : 'Declined. Do not retry this edit; propose a different change instead.',
+    message: answer !== 'approve'
+      ? 'Declined. Do not retry this edit; propose a different change instead.'
+      : window
+        ? `Approved for 30 minutes: every change to ${pending.files.join(', ')} goes ahead without asking until then. Possible data loss still stops. Retry the edit now.`
+        : `Approved. Retry the same edit now; the approval is used once and expires in 30 minutes.`,
     logged,
   };
 }
@@ -87,6 +96,7 @@ async function main(argv) {
     answer: arg(argv, 'answer'),
     quote: arg(argv, 'quote'),
     dataLoss: argv.includes('--data-loss'),
+    window: argv.includes('--window'),
     actor: arg(argv, 'actor') ?? undefined,
   });
   const where = result.logged?.sent ? 'recorded in wxKanban' : result.logged?.queued ? 'queued for wxKanban (offline)' : result.logged?.skipped ?? '';

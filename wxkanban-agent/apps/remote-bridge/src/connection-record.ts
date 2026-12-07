@@ -1,5 +1,7 @@
 // [SCOPE 151 / T004] BEGIN — the project agent's connection record (SCOPE-132 Amendment D, FR-059 – FR-061)
 // MODIFIED-BY: [SCOPE 144 / T025] — every heartbeat tick also carries the Room Link state (roomLink, roomLinkSince, roomLinkFailures, roomLinkReason; FR-016)
+// MODIFIED-BY: [SCOPE 165 / T006] — the heartbeat carries sessionState (idle|working); a server that refuses the field (400, before SPEC-165 T008 deploys) gets the beat again without it, and never again this run (FR-003)
+// MODIFIED-BY: [SCOPE 165 / T016] — audit(): one Session Line audit row through POST /connections/:id/audit (FR-011)
 //
 // KAIN learns which project agents are connected from one server-side record per connection, not
 // from any project folder: the agent opens it after binding its room, refreshes it every heartbeat
@@ -25,6 +27,8 @@ export interface HeartbeatPayload {
   roomLinkSince?: string;
   roomLinkFailures?: number;
   roomLinkReason?: string;
+  // [SCOPE 165 / T006] FR-003: the local session's own state, beside the agent's.
+  sessionState?: "idle" | "working";
 }
 
 /** [SCOPE 144 / T025] The Room Link fields one heartbeat carries; the reason is already masked. */
@@ -74,6 +78,8 @@ export class ConnectionRecord {
   private heartbeatSeconds = DEFAULT_HEARTBEAT_SECONDS;
   private timer: ReturnType<typeof setInterval> | undefined;
   private reopened = false;
+  // [SCOPE 165 / T006] Set once the server refused sessionState: an app before SPEC-165 T008.
+  private sessionStateRefused = false;
 
   constructor(
     private readonly cfg: ConnectionRecordConfig,
@@ -163,10 +169,17 @@ export class ConnectionRecord {
   /** One heartbeat. Exposed for tests; a failure changes nothing and the next tick tries again. */
   async beat(payload: ConnectionState | HeartbeatPayload): Promise<void> {
     if (!this.connectionId) return;
-    const body = typeof payload === "string" ? { state: payload } : payload;
+    const full: HeartbeatPayload = typeof payload === "string" ? { state: payload } : payload;
+    // [SCOPE 165 / T006] Strip sessionState for an app that refused it; retry once without it on a 400.
+    const { sessionState, ...rest } = full;
+    const body: HeartbeatPayload = this.sessionStateRefused || sessionState === undefined ? rest : full;
     let r: { status: number; text: string };
     try {
       r = await this.call(`/${this.connectionId}/heartbeat`, body);
+      if (r.status === 400 && body.sessionState !== undefined) {
+        this.sessionStateRefused = true;
+        r = await this.call(`/${this.connectionId}/heartbeat`, rest);
+      }
     } catch {
       return;
     }
@@ -181,6 +194,17 @@ export class ConnectionRecord {
       this.warn(`[project-agent] ${(err as Error).message}`);
       this.stopHeartbeat();
     }
+  }
+
+  /**
+   * [SCOPE 165 / T016] FR-011: one Session Line audit row. The body names the action, the outcome
+   * or command, and the room sender's user id; never the instruction text. Throws on a refusal so
+   * the caller can log it; the caller never lets it stop anything.
+   */
+  async audit(body: { action: string; senderUserId: string; outcome?: string; command?: string }): Promise<void> {
+    if (!this.connectionId) throw new Error("no open connection record");
+    const r = await this.call(`/${this.connectionId}/audit`, body);
+    if (r.status !== 200 && r.status !== 201) throw new Error(`audit refused (${r.status})`);
   }
 
   stopHeartbeat(): void {

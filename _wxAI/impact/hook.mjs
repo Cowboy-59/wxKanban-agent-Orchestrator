@@ -24,7 +24,7 @@
 // possible data loss. A command that changes nothing the reader can name gets no opinion.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { buildReport, renderSummary, toImpactGraph } from './change-impact.mjs';
 import { dataLossChanges, dataLossIn, decide } from './lib/classify.mjs';
@@ -135,10 +135,12 @@ function approveHow(hash, dataLoss) {
     'If they say no:',
     `  node _wxAI/impact/approve.mjs --hash ${hash} --answer decline --quote "<the developer's words>"`,
     'and do not retry it. An approval covers this exact change once; any other change is checked again.',
+    // Triage 2026-12-03 #12: one yes for a set of changes, never for possible data loss.
+    ...(dataLoss ? [] : ['If the developer approves a whole set of changes to these files, add --window: their yes then covers every change to the same files for 30 minutes. Possible data loss still stops.']),
   ].join('\n');
 }
 
-export function denyReason({ report, hash, dataLoss, file, state = null }) {
+export function denyReason({ report, hash, dataLoss, file, state = null, precise = false }) {
   const c = report?.classification;
   const lines = [];
   if (dataLoss.length) {
@@ -146,6 +148,8 @@ export function denyReason({ report, hash, dataLoss, file, state = null }) {
     for (const d of dataLoss) lines.push(`  - ${d.kind} ${[d.table, d.column].filter(Boolean).join('.')}${d.line ? ` (line ${d.line})` : ''}: ${d.text}`);
   } else {
     lines.push(`Change Impact: this edit to ${file} crosses an Impact Boundary (impactMode ${c.mode}).`);
+    // Triage #12: why an earlier edit to the same file may have gone ahead with no question.
+    if (precise) lines.push('Only edits to lines other scopes use are asked about, so earlier edits to this file may have gone ahead without a question.');
   }
   if (c) {
     for (const r of c.reasons) lines.push(`  - Boundary: ${r.detail}`);
@@ -199,7 +203,12 @@ export async function decideToolCall(input, { root, deps = {} } = {}) {
   const change = proposedChange(root, input.tool_name, input.tool_input ?? {});
   if (!change) return null;
   const { file } = change;
-  const hash = change.callKey ? changeHash([{ file, content: change.callKey }]) : changeHash([{ file, content: change.newSrc }]);
+  // The report keeps the whole-file hash: the Cockpit matches it against the saved file.
+  const contentHash = change.callKey ? changeHash([{ file, content: change.callKey }]) : changeHash([{ file, content: change.newSrc }]);
+  // Triage 2026-12-03 #12: the approval binds to the edit itself, so an approved edit keeps its
+  // approval when another edit to the same file lands first. Write keeps the whole content.
+  const key = editKey(input.tool_name, input.tool_input ?? {});
+  const hash = key ? changeHash([{ file, content: key }]) : contentHash;
   const state = unattendedState(root, input.session_id ?? null);
 
   // 1. Possible data loss — from the content alone, before anything slow can time out.
@@ -234,7 +243,7 @@ export async function decideToolCall(input, { root, deps = {} } = {}) {
   if (c.decision !== 'none' && (report.summary.affected ?? 0) > 0) {
     await addSignoffs(root, report, deps);
   }
-  writeReport(root, { ...report, origin: 'hook', contentHash: hash, checkedAt: new Date().toISOString() });
+  writeReport(root, { ...report, origin: 'hook', contentHash, checkedAt: new Date().toISOString() });
 
   if (c.decision === 'none') return null;
   if (c.decision === 'notify') return inform(notifyContext(report, file));
@@ -252,7 +261,36 @@ export async function decideToolCall(input, { root, deps = {} } = {}) {
     return inform(`Change Impact: ${crossingLead(state)} — this edit to ${file} crossed an Impact Boundary and was logged; it will be listed at the next checkpoint.\n${c.reasons.map((r) => `  - ${r.detail}`).join('\n')}`);
   }
   savePending(root, { hash, files: [file], report, reason: 'boundary' });
-  return deny(denyReason({ report, hash, dataLoss: [], file }));
+  return deny(denyReason({ report, hash, dataLoss: [], file, precise: Boolean(change.ranges?.length) }));
+}
+
+/** Triage #12: what an Edit or MultiEdit changes, independent of the rest of the file. Null for Write. */
+export function editKey(toolName, input) {
+  if (toolName === 'Edit') return JSON.stringify(['Edit', input.old_string ?? '', input.new_string ?? '', input.replace_all === true]);
+  if (toolName === 'MultiEdit') {
+    const edits = Array.isArray(input.edits) ? input.edits : [];
+    return JSON.stringify(['MultiEdit', ...edits.map((e) => [e.old_string ?? '', e.new_string ?? '', e.replace_all === true])]);
+  }
+  return null;
+}
+
+// Triage 2026-12-03 #17 (beff59e1): the text of a script an interpreter runs, when it is ad hoc —
+// outside the project (a temp or scratch script) or changed within the last hour. The project's
+// own long-lived tooling is not read: its writes are that tool's business, and reading every
+// build script would ask about package.json on each run.
+const AD_HOC_MS = 60 * 60 * 1000;
+export function readAdHocScript(root, cwd, p, now = Date.now()) {
+  try {
+    const f = fromMsysPath(p);
+    const abs = isAbsolute(f) ? f : resolve(cwd, f);
+    const rel = relative(root, abs);
+    const inside = rel && !rel.startsWith('..') && !isAbsolute(rel);
+    if (inside && now - statSync(abs).mtimeMs > AD_HOC_MS) return null;
+    const text = readFileSync(abs, 'utf8');
+    return text.length > 512 * 1024 ? null : text;
+  } catch {
+    return null;
+  }
 }
 
 // [SCOPE 137 / T018] BEGIN — Bash commands judged like edits (Amendment A, FR-008a)
@@ -268,12 +306,12 @@ export async function decideToolCall(input, { root, deps = {} } = {}) {
 export async function decideBashCall(input, { root, deps = {} } = {}) {
   const command = String(input.tool_input?.command ?? '');
   if (!command.trim()) return null;
-  const read = readBashCommand(command);
-  if (!read.writes.length && !read.deletes.length && !read.sql.length) return null;
-
   const cwd = resolve(input.cwd ?? root);
+  const read = readBashCommand(command, { readScript: (p) => readAdHocScript(root, cwd, p) });
+  if (!read.writes.length && !read.deletes.length && !read.sql.length && !read.scripted.length && !read.opaque.length) return null;
+
   const files = [];
-  for (const raw of [...read.writes, ...read.deletes]) {
+  for (const raw of [...read.writes, ...read.deletes, ...read.scripted]) {
     const p = fromMsysPath(raw);
     const abs = isAbsolute(p) ? p : resolve(cwd, p);
     const rel = relative(root, abs).replace(/\\/g, '/');
@@ -282,7 +320,8 @@ export async function decideBashCall(input, { root, deps = {} } = {}) {
   }
   const hash = changeHash([{ file: '(bash)', content: command }]);
   const key = files.length ? files : ['(bash)'];
-  const label = files.length ? `${files.join(', ')} (by a Bash command)` : 'the database (by a Bash command)';
+  const by = read.scripted.length ? 'a script run through Bash' : 'a Bash command';
+  const label = files.length ? `${files.join(', ')} (by ${by})` : 'the database (by a Bash command)';
   const state = unattendedState(root, input.session_id ?? null);
   const approval = () => consumeApproval(root, { hash, files: key });
 
@@ -309,7 +348,14 @@ export async function decideBashCall(input, { root, deps = {} } = {}) {
     }
     return deny(denyReason({ report: null, hash, dataLoss, file: label, state }));
   }
-  if (!files.length) return null;
+  if (!files.length) {
+    // Triage #17: a script that writes files the reader cannot name is said so, not passed silently.
+    if (!read.opaque.length) return null;
+    return inform(
+      `Change Impact: this command runs ${read.opaque.join(', ')} code that writes files, but names no path the hook can read, so no Impact Boundary was checked. ` +
+        'If it changes project files, make that change with Edit or Write instead, or tell the developer which files it changed.',
+    );
+  }
 
   // 2. The impact of the files it writes or deletes (file level: the new content is not known yet).
   await refreshOwnerImpactMode(root, deps.ownerMode ?? { conn: deps.conn });

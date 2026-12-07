@@ -9,12 +9,17 @@ import { join } from "path";
 // MODIFIED-BY: [SCOPE 150 / T006] — the retired room key notice state (FR-014)
 // MODIFIED-BY: [SCOPE 151 / T006] — the project agent's room token file, a live yca_ credential
 // MODIFIED-BY: [SCOPE 159 / T022] — the local session's command lane folder (FR-095)
+// MODIFIED-BY: [SCOPE 165 / T017] — the Session Inbox, the Session Outbox, the session state and the summary snapshot (FR-003, FR-004)
 export const HANDOFF_GITIGNORE_ENTRIES: readonly string[] = [
   "**/.wxai/handoff/",
   "**/.wxai/project-agent-status.json",
   "**/.wxai/retired-room-keys-notice.json",
   "**/.wxai/agent-room.json",
   "**/.wxai/command/",
+  "**/.wxai/session-inbox/",
+  "**/.wxai/session-outbox/",
+  "**/.wxai/session-state.json",
+  "**/.wxai/session-summary.json",
 ];
 // [SCOPE 149 / T003] END
 

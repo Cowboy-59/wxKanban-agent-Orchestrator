@@ -5,6 +5,14 @@
 import * as fs from 'fs-extra';
 import * as path from 'path';
 import { readFileSync } from 'fs';
+import {
+	buildPlanFromScope,
+	extractCoreDesignValue,
+	findScopeSection,
+	numberTasks,
+	splitScopeSections,
+	type ScopeSection,
+} from '@wxkanban/preflight';
 import { AuditRecord } from '../../schemas/artifacts';
 
 export interface CreateSpecsArgs {
@@ -204,7 +212,104 @@ function logPhase(phase: string, message: string): void {
 //
 // Exported so the T014 CI guard can render the template and feed it to
 // runPreflight() without invoking the full handler.
+//
+// Triage 2026-12-03 #7 (79e8c09f): a structured scope (one with `## ` sections, which is what
+// buildscope writes) was pasted whole under `## Overview`, its own H1 included, and followed by
+// the placeholder sections below, so spec.md carried both the real content and template text
+// asking the author to replace it. Each canonical section is now taken from the scope when the
+// scope has it; a placeholder is written only for a section the scope lacks, and the scope's
+// other sections follow verbatim. A bare paragraph (no `## ` sections) keeps the template.
 export function generateSpecMarkdown(args: CreateSpecsArgs): string {
+	const split = splitScopeSections(args.scopeContent);
+	if (split.sections.length > 0) return composeSpecFromScope(args, split);
+	return templatedSpecMarkdown(args);
+}
+
+const PLACEHOLDER = {
+	businessProblem:
+		'Describe the concrete customer or operator pain point this scope solves. Replace this paragraph with specific language describing the current friction, the desired outcome, and why this work is being prioritized now.',
+	actors:
+		'- Primary: Operator who initiates this workflow as part of their daily responsibilities and depends on the result for downstream decisions.\n- Secondary: Reviewing engineer, dependent service, or stakeholder who consumes or validates the output produced by this scope.',
+	successMetrics:
+		'1. Outcome 1 — replace with a concrete target that includes a number, percentage, or timing threshold (e.g., "Reduce X by 30%" or "Complete Y within 2 minutes").\n2. Outcome 2 — replace with a second measurable metric covering reliability, throughput, or operator-visible behavior.\n3. Outcome 3 — replace with a third measurable metric covering correctness, audit, or downstream impact.',
+	scopeBoundary:
+		'This scope covers the specific files, modules, or workflows listed here. Replace this paragraph with the concrete set of code surfaces, screens, or APIs that this iteration changes. Reference paths where helpful.',
+	outOfScope:
+		'Items deliberately deferred to future scopes. Replace this paragraph with the concrete list of things this iteration does NOT change, including any cross-cutting concerns (publishing, migration, UI polish) that need their own scope.',
+	openQuestions:
+		'None at this time. Add open questions as they arise during scope review; resolve each one with a written decision before promoting the scope.',
+	functionalRequirements:
+		'### FR-001 — Replace with first requirement title\n\nDescribe the requirement in concrete behavioral terms. The system MUST do something specific, observable, and testable.\n\n**Acceptance Criteria**:\n- [ ] criterion 1 — what the operator can do\n- [ ] criterion 2 — what the system persists or exposes',
+};
+
+function phaseFooter(args: CreateSpecsArgs): string {
+	const phase = args.phase || 'design';
+	return `## Phase\n\n**Current Phase**: ${phase}\n**Priority**: ${args.priority || 'medium'}\n\n## Status\n\n- **Date**: ${new Date().toISOString().split('T')[0]}\n- **Phase**: ${phase}\n`;
+}
+
+function composeSpecFromScope(args: CreateSpecsArgs, split: ReturnType<typeof splitScopeSections>): string {
+	const used = new Set<ScopeSection>();
+	// First unused section whose heading starts with one of the names (case-insensitive), in the
+	// order the names are given: `take('Success Metrics', 'Success Criteria')` prefers the first.
+	const take = (...names: string[]): ScopeSection | undefined => {
+		for (const name of names) {
+			const found = findScopeSection({ ...split, sections: split.sections.filter((s) => !used.has(s)) }, [name]);
+			if (found) {
+				used.add(found);
+				return found;
+			}
+		}
+		return undefined;
+	};
+	const whole = args.scopeContent;
+	const parts: string[] = [`# Spec ${args.specNumber}: ${args.featureName}`, ''];
+	if (split.preamble) parts.push(split.preamble, '');
+	const write = (heading: string, body: string): void => {
+		parts.push(`## ${heading}`, '', body.trim(), '');
+	};
+
+	const overview = take('Overview');
+	if (overview) write('Overview', overview.body);
+
+	// The gate reads the Overview as the business problem when there is no section of its own, so a
+	// scope that states its problem in the Overview gets no placeholder for it.
+	const problem = take('Business Problem');
+	if (problem) write('Business Problem', problem.body);
+	else if (!overview) write('Business Problem', PLACEHOLDER.businessProblem);
+
+	const actors = take('Actors');
+	const primary = extractCoreDesignValue(whole, 'Primary Actor');
+	const secondary = extractCoreDesignValue(whole, 'Secondary Actors') || extractCoreDesignValue(whole, 'Secondary Actor');
+	if (actors) write('Actors', actors.body);
+	else if (primary && secondary) write('Actors', `- Primary: ${primary}\n- Secondary: ${secondary}`);
+	else write('Actors', PLACEHOLDER.actors);
+
+	const metrics = take('Success Metrics', 'Success Criteria');
+	write('Success Metrics', metrics ? metrics.body : PLACEHOLDER.successMetrics);
+
+	const boundary = take('Scope Boundary');
+	const boundaryRow = extractCoreDesignValue(whole, 'Scope Boundary');
+	write('Scope Boundary', boundary ? boundary.body : boundaryRow || PLACEHOLDER.scopeBoundary);
+
+	const outOfScope = take('Out of Scope');
+	write('Out of Scope', outOfScope ? outOfScope.body : PLACEHOLDER.outOfScope);
+
+	const questions = take('Open Questions', 'Clarifications');
+	write('Open Questions', questions ? questions.body : PLACEHOLDER.openQuestions);
+
+	const requirements = take('Functional Requirements');
+	write('Functional Requirements', requirements ? requirements.body : PLACEHOLDER.functionalRequirements);
+
+	for (const section of split.sections) {
+		if (used.has(section) || section.body.trim() === '') continue;
+		write(section.heading, section.body);
+	}
+
+	parts.push(phaseFooter(args));
+	return parts.join('\n');
+}
+
+function templatedSpecMarkdown(args: CreateSpecsArgs): string {
 	const today = new Date().toISOString().split('T')[0];
 	const phase = args.phase || 'design';
 	const priority = args.priority || 'medium';
@@ -266,32 +371,17 @@ Describe the requirement in concrete behavioral terms. The system MUST do someth
 
 // --- Generate plan.md ---
 
-function generatePlanMarkdown(args: CreateSpecsArgs): string {
-	const lines: string[] = [];
-	lines.push(`# Plan: ${args.featureName}`);
-	lines.push('');
-	lines.push(`**Spec Number**: ${args.specNumber}`);
-	lines.push(`**Date**: ${new Date().toISOString().split('T')[0]}`);
-	lines.push('');
-	lines.push('## Implementation Plan');
-	lines.push('');
-	lines.push('### Phase 1: Setup');
-	lines.push('- Review spec and data model');
-	lines.push('- Identify dependencies');
-	lines.push('');
-	lines.push('### Phase 2: Core Implementation');
-	lines.push('- Implement core functionality');
-	lines.push('- Write unit tests');
-	lines.push('');
-	lines.push('### Phase 3: Integration');
-	lines.push('- Integration testing');
-	lines.push('- Documentation');
-	lines.push('');
-	lines.push('## Known Issues');
-	lines.push('');
-	lines.push('_None at this time._');
-	lines.push('');
-	return lines.join('\n');
+// Triage 2026-12-03 #7 (cccbafc0): the plan was a fixed three-phase template with "Known Issues:
+// None" whatever the scope said. It is now derived from the scope by the builder the hosted
+// create_specs also uses, so both write the same plan.
+export function generatePlanMarkdown(args: CreateSpecsArgs): string {
+	return buildPlanFromScope({
+		specNumber: args.specNumber,
+		featureName: args.featureName,
+		scopeContent: args.scopeContent,
+		tasks: args.tasks,
+		date: new Date().toISOString().split('T')[0],
+	});
 }
 
 // --- Generate tasks.md ---
@@ -309,20 +399,25 @@ export function generateTasksMarkdown(args: CreateSpecsArgs): string {
 	lines.push('');
 
 	if (args.tasks && args.tasks.length > 0) {
+		// Triage 2026-12-03 #7 (79e8c09f): titles that already began "T001 — " came out as
+		// "T001 — T001 — ...", and the table row carried no id, so the kit's own spec-loader could
+		// not read it. Ids come from numberTasks: one per task, never written twice. The id sits in
+		// the `#` column so the Task cell, which dbpush stores as the task's name, is the bare title.
+		const numbered = numberTasks(args.tasks);
 		lines.push('## Tasks');
 		lines.push('');
 		lines.push('| # | Task | Priority | Status |');
 		lines.push('|---|------|----------|--------|');
-		args.tasks.forEach((t, i) => {
-			lines.push(`| ${i + 1} | ${t.title} | ${t.priority || 'medium'} | ${t.status || 'todo'} |`);
+		numbered.forEach(({ id, title, task }) => {
+			lines.push(`| ${id} | ${title} | ${task.priority || 'medium'} | ${task.status || 'todo'} |`);
 		});
 		lines.push('');
 		lines.push('## Task Details');
 		lines.push('');
-		args.tasks.forEach((t, i) => {
-			lines.push(`### T${String(i + 1).padStart(3, '0')} — ${t.title}`);
+		numbered.forEach(({ id, title, task }) => {
+			lines.push(`### ${id} — ${title}`);
 			lines.push('');
-			lines.push(t.description);
+			lines.push(task.description);
 			lines.push('');
 		});
 	} else {

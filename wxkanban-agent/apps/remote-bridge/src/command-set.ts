@@ -8,18 +8,23 @@
 // [SCOPE 159 / T022] BEGIN — The one command list and its resolver (FR-095)
 // MODIFIED-BY: [SCOPE 159 / T026a] — "autopilot [--agents NN]": the flag resolves, parseAgents reads the count, bad values are not a command (FR-100)
 // MODIFIED-BY: [SCOPE 159 / T024] — "autopilot" is wired: the word and its alias "run devplan" start the list; the wiredLater field is gone (FR-097)
+// MODIFIED-BY: [SCOPE 165 / T003] — summary, current work, session <text>, help (/help); the "session" kind and the "in-session" route; sessionText (FR-001, FR-002, FR-004, FR-012)
 
-/** answer: settles a waiting devplan list. control: a room control word. devplan: the Autopilot list. handoff: the transfer. */
-export type CommandKind = "answer" | "control" | "devplan" | "handoff";
+/**
+ * answer: settles a waiting devplan list. control: a room control word. devplan: the Autopilot list.
+ * handoff: the transfer. session: a Session Instruction for the Developer Session (SPEC-165 FR-004).
+ */
+export type CommandKind = "answer" | "control" | "devplan" | "handoff" | "session";
 
 /**
  * What the local session does with it:
  *   lane          — sent down the command lane to the running Project Agent (bin/agent-command.mjs);
  *   push-rule     — stays with the local session's own git push rule; never sent down the lane;
  *   transfer-rule — the existing transfer rule (_wxAI/rules/transfer.md), not re-implemented here;
- *   room-only     — typed in the room only.
+ *   room-only     — typed in the room only;
+ *   in-session    — typed locally you are already in the session: nothing is written (SPEC-165 FR-004).
  */
-export type LocalRoute = "lane" | "push-rule" | "transfer-rule" | "room-only";
+export type LocalRoute = "lane" | "push-rule" | "transfer-rule" | "room-only" | "in-session";
 
 interface CommandSpec {
   /** Canonical word, lower case. */
@@ -30,8 +35,11 @@ interface CommandSpec {
   /** One line, shown by `agent-command.mjs --list`. */
   readonly description: string;
   readonly local: LocalRoute;
-  /** "num": the words must be followed by a number (skip 3). "debug": an optional trailing "debug" (go debug). */
-  readonly argument?: "num" | "debug" | "agents";
+  /**
+   * "num": the words must be followed by a number (skip 3). "debug": an optional trailing "debug" (go debug).
+   * "text": free text follows the word, any length, casing kept (session <text>, SPEC-165).
+   */
+  readonly argument?: "num" | "debug" | "agents" | "text";
 }
 
 const ENTRIES = [
@@ -58,6 +66,18 @@ const ENTRIES = [
   { name: "transfer to agent", aliases: [], kind: "handoff", local: "transfer-rule", description: "Hand the session's state to the Project Agent (the transfer rule)." },
   { name: "triage", aliases: [], kind: "control", local: "lane", description: "Run feedback triage (feedback-sink project only)." },
   { name: "cancel remote", aliases: [], kind: "control", local: "room-only", description: "End remote mode (room only)." },
+  // SPEC-165: answered from the Developer Session's state; locally from disk, agent up or down.
+  { name: "summary", aliases: [], kind: "control", local: "lane", description: "The Developer Session's rolling summary." },
+  { name: "current work", aliases: [], kind: "control", local: "lane", description: "The Developer Session's last entry, its time, and open blockers." },
+  {
+    name: "session",
+    aliases: [],
+    kind: "session",
+    local: "in-session",
+    argument: "text",
+    description: "Room: send <text> to the open Developer Session as work; its reply posts back here. It never pushes.",
+  },
+  { name: "help", aliases: ["/help"], kind: "control", local: "lane", description: "This list, and whether Allow remote is on." },
 ] as const satisfies readonly CommandSpec[];
 
 /** Every canonical command name. */
@@ -80,10 +100,14 @@ export function normalizeCommandText(text: string): string {
 
 /** The listed command this whole message is, or null. "skip" needs a number; "go debug" is go. */
 export function resolveCommand(text: string): CommandEntry | null {
-  if (typeof text !== "string" || text.length > MAX_COMMAND_CHARS) return null;
+  if (typeof text !== "string") return null;
+  // SPEC-165 FR-004: "session" carries free text of any length; it is matched before the length cap.
+  if (SESSION_PREFIX.test(text)) return COMMANDS.find((c) => c.argument === "text") ?? null;
+  if (text.length > MAX_COMMAND_CHARS) return null;
   const t = normalizeCommandText(text);
   if (!t) return null;
   for (const c of COMMANDS) {
+    if (c.argument === "text") continue;
     for (const w of [c.name, ...c.aliases]) {
       if (c.argument === "agents") {
         if (t === w || (t.startsWith(`${w} `) && AGENTS_FLAG.test(t.slice(w.length + 1)) && Number(t.slice(w.length + 10)) >= 1)) return c;
@@ -101,6 +125,18 @@ export function resolveCommand(text: string): CommandEntry | null {
 }
 
 const AGENTS_FLAG = /^--agents (?:\d+)$/;
+
+/** The "session" word alone, or followed by whitespace and text. "sessions" or "session:" is not it. */
+const SESSION_PREFIX = /^\s*session(?:\s|$)/i;
+
+/**
+ * The text after the "session" word, trimmed, casing and inner line breaks kept (SPEC-165 FR-004);
+ * "" for a bare "session"; null when the message is not a session command. Pure.
+ */
+export function sessionText(text: string): string | null {
+  if (typeof text !== "string" || !SESSION_PREFIX.test(text)) return null;
+  return text.replace(SESSION_PREFIX, "").trim();
+}
 
 /** The default number of scopes "autopilot" works at once (FR-100). */
 export const DEFAULT_AGENTS = 2;
@@ -124,6 +160,7 @@ function usageOf(c: CommandEntry): string {
   if (c.argument === "num") return `${c.name} <num>`;
   if (c.argument === "debug") return `${c.name} [debug]`;
   if (c.argument === "agents") return `${c.name} [--agents NN]`;
+  if (c.argument === "text") return `${c.name} <text>`;
   return c.name;
 }
 
@@ -132,6 +169,7 @@ const ROUTE_NOTE: Record<LocalRoute, string> = {
   "push-rule": " [local: your own push rule]",
   "transfer-rule": " [local: the transfer rule]",
   "room-only": " [room only]",
+  "in-session": " [room; locally you are in the session]",
 };
 
 /** The list as `agent-command.mjs --list` prints it: one line per command. */

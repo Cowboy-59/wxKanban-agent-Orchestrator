@@ -100,6 +100,8 @@ import { RUN_IN_PROGRESS_LINE } from "./command-lane"; // [SCOPE 159 / T024]
 import { statusFromBridge } from "./status-source"; // [SCOPE 159 / T023]
 import { decideSessionStart, parseSessionStart, type ParsedSessionStart } from "./kain-session-start"; // [SCOPE 163 / T012]
 import { fetchProjectAgentSettings } from "./agent-mode"; // [SCOPE 163 / T012]
+import { AllowRemoteGate, createSessionLineLogger, SessionLine, type SessionAuditBody } from "./session-line"; // [SCOPE 165 / T009, T015]
+import type { SessionSummaryState } from "./session-summary"; // [SCOPE 165 / T005]
 import { knowledgeRoomLine, PROJECT_KNOWLEDGE_MS, publishProjectKnowledge } from "./project-knowledge-docs"; // [SCOPE 163 / T008]
 import { formatQuestionPush, KainPresence, RoomSummary, shouldPushQuestion, type ChoiceQuestion } from "./kain-forward"; // [SCOPE 163 / T009]
 import type { StatusMemory, StatusQuestion } from "./status-summary"; // [SCOPE 159 / T023]
@@ -126,6 +128,7 @@ const AUTOPILOT_SUMMARY_HOUR = 18;
 const STATUS_REFRESH_MS = 2_000; // [SCOPE 159 / T023] how often the status memory is checked for a snapshot rewrite
 
 // [SCOPE 102 / T005] BEGIN — RemoteBridge: composes the room transport with the session
+// MODIFIED-BY: [SCOPE 165 / T009] — project-agent mode arms the Session Line (summary, current work, help, session <text>), its outbox poll and 4-hour sweep (FR-004, FR-008, FR-009)
 // MODIFIED-BY: [SCOPE 145 / T006] — prints the fixed ready line once the "connected" post lands
 // MODIFIED-BY: [SCOPE 148 / T012] — feedback triage schedule, TRIAGE command, one shared MCP token holder (FR-016)
 // MODIFIED-BY: [SCOPE 149 / T006] — arms the hand-off watcher and one-slot queue in project-agent mode; posts [HANDOFF] when free (FR-006, FR-008)
@@ -144,11 +147,12 @@ const STATUS_REFRESH_MS = 2_000; // [SCOPE 159 / T023] how often the status memo
 // MODIFIED-BY: [SCOPE 159 / T024] — the connect-time devplan list starts and is saved through startDevplanList, the same path as the "autopilot" command (FR-097)
 // MODIFIED-BY: [SCOPE 163 / T012] — a K.A.I.N. Session Start marker is read before every gate and starts work only when idle with Allow remote on (FR-009)
 // MODIFIED-BY: [SCOPE 163 / T008] — keeps the Application and Features documents and the capability index current, on connect and on a timer (FR-007)
+// MODIFIED-BY: [SCOPE 102 / T015] — concise mode posts no tool lines; they reach the room only under VERBOSE (Amendment C)
 // MODIFIED-BY: [SCOPE 163 / T009] — keeps a masked rolling summary of its room posts for K.A.I.N.'s STATUS and posts a waiting question with choices at once while K.A.I.N. is connected (FR-008, Amendment B)
 // Outbound relay (session -> room) is the handler set passed to BridgeSession; inbound
 // routing (room -> session) is onRoomMessage. Connect announce on first 'connected'
 // (FR-002), disconnect notice on shutdown (FR-009). Concise by default: assistant text
-// and one line per tool call are posted; raw token deltas are held for a later VERBOSE.
+// is posted, tool calls are not (Amendment C); VERBOSE streams deltas and one line per tool call.
 
 export interface RemoteBridgeOptions {
   projectName: string;
@@ -177,6 +181,10 @@ export interface RemoteBridgeOptions {
   oldInboundPath?: boolean;
   /** [SCOPE 163 / T009] The project's shareStatus setting (SPEC-155). Off: no room summary and no question push for K.A.I.N. Absent: on. */
   shareStatus?: boolean;
+  /** [SCOPE 165 / T005] The SPEC-155 rolling summary, for the room's summary and current work. Absent: none yet. */
+  sessionSummary?: () => SessionSummaryState | null;
+  /** [SCOPE 165 / T016] Files one Session Line audit row on the server (FR-011). Absent: none filed. */
+  sessionAudit?: (body: SessionAuditBody) => Promise<void>;
 }
 
 export class RemoteBridge {
@@ -270,6 +278,8 @@ export class RemoteBridge {
   private handoffQueue?: HandoffQueue;
   // [SCOPE 159 / T022] Project-agent mode only: the local session's command lane (FR-095).
   private commandLane?: CommandLane;
+  // [SCOPE 165 / T009] Project-agent mode only: the room's Session Line.
+  private sessionLine?: SessionLine;
   // [SCOPE 149 / T007] Project-agent mode only: the context-only guard for a [HANDOFF] turn, a
   // handoff waiting for the current turn to end, and operator messages held while one runs.
   private handoffGuard?: HandoffTurnGuard;
@@ -421,6 +431,21 @@ export class RemoteBridge {
           logger: createCommandLogger(),
         });
         this.commandLane.start();
+        // [SCOPE 165 / T009, T015] The Session Line: Allow remote re-read before each command, cached 60 s (FR-010).
+        const cfg = this.opts.projectAgentConfig;
+        if (cfg) {
+          this.sessionLine = new SessionLine({
+            repoRoot: this.opts.cwd,
+            post: (t) => this.post(t),
+            gate: new AllowRemoteGate(async () => (await fetchProjectAgentSettings(cfg)).allowRemote),
+            summary: () => this.opts.sessionSummary?.() ?? null,
+            audit: async (body) => {
+              await this.opts.sessionAudit?.(body);
+            },
+            logger: createSessionLineLogger(),
+          });
+          this.sessionLine.start();
+        }
         this.startStatusRefresh(); // [SCOPE 159 / T023] the local "status" reads the panel snapshot (FR-096)
         // [SCOPE 163 / T008] Application, Features and the capability index: now, then on a timer (FR-007).
         void this.refreshProjectKnowledge();
@@ -667,8 +692,11 @@ export class RemoteBridge {
         },
         onToolUse: (_name, summary) => {
           console.log(`[session] · ${summary}`);
-          if (this.verbose) this.flushVerbose(); // keep streamed text before the tool line, in order
-          void this.post(`· ${summary}`);
+          // [SCOPE 102 / T015] Amendment C: tool lines reach the room only under VERBOSE; concise posts none.
+          if (this.verbose) {
+            this.flushVerbose(); // keep streamed text before the tool line, in order
+            void this.post(`· ${summary}`);
+          }
           this.noteActivity("tool", summary, true); // what the agent is doing, for the Cockpit and the run feed
         },
         onAssistantDone: (text) => {
@@ -706,6 +734,7 @@ export class RemoteBridge {
   // MODIFIED-BY: [SCOPE 144 / T030] — a failed decision outcome is logged through Pino, masked, never unhandled
   // MODIFIED-BY: [SCOPE 144 / T031] — a pending approval is settled only after its question is posted; before that the message is discussion and the room is told once (FR-021)
   // MODIFIED-BY: [SCOPE 159 / T004] — onRoomMessage only normalizes; one handler (ingest) takes every source (FR-003)
+  // MODIFIED-BY: [SCOPE 165 / T009] — the room's summary, current work, help and session <text> go to the Session Line before the control words (FR-001..FR-004, FR-012)
   // MODIFIED-BY: [SCOPE 159 / T021] — any person on the Project's user list instructs; their standing is project_user (FR-094)
   // MODIFIED-BY: [SCOPE 159 / T022] — a command-lane message never settles a push or an approval, and lane push starts no gate (FR-095)
   private onRoomMessage(m: YappchattMessage): void {
@@ -776,13 +805,15 @@ export class RemoteBridge {
   // [SCOPE 159 / T006] END
 
   // [SCOPE 159 / T022] BEGIN — The local command lane into the one handler, and its safety limit (FR-095)
+  // MODIFIED-BY: [SCOPE 165 / T003] — the lane never carries "session" (FR-004)
   /**
    * A command from the local session's lane (.wxai/command/). Only a listed command the lane
    * carries is taken; it then goes through the same handler as a room message, as the developer.
    */
   receiveLocalCommand(text: string): boolean {
     const entry = resolveCommand(text);
-    if (!entry || entry.local === "transfer-rule" || entry.local === "room-only") return false;
+    // [SCOPE 165 / T003] "session" is never taken from the lane: locally you are in the session (FR-004).
+    if (!entry || entry.local === "transfer-rule" || entry.local === "room-only" || entry.local === "in-session") return false;
     this.ingest({ source: "local", fromAgent: false, from: "developer", text, viaCommandLane: true });
     return true;
   }
@@ -984,6 +1015,10 @@ export class RemoteBridge {
     // could never tell the owner's answer from the supervisor's.
     // [SCOPE 144 / T010] A person's reply is checked against the Room Approvers first (FR-008).
     if (this.handleDecision(text, m.isAgent ? from : "owner", m.isAgent ? undefined : (m.authorId ?? ""))) return;
+    // [SCOPE 165 / T009] The Session Line's four room commands. The sender is the room message's
+    // author id, never text; an agent-authored "session" has no person to audit, so it is refused.
+    if (this.sessionLine && !msg.viaCommandLane && msg.source !== "local" &&
+      this.sessionLine.handle(text, { authorId: m.isAgent ? undefined : m.authorId, name: from })) return;
     if (this.handleControl(text, msg.roomAgent === true)) return; // [SCOPE 163 / T009] K.A.I.N.'s STATUS gets the room summary
     if (!this.session) {
       console.log("[bridge] message before session ready — ignored:", text.slice(0, 60));
@@ -2075,6 +2110,7 @@ export class RemoteBridge {
 // MODIFIED-BY: [SCOPE 149 / T006] — arms the hand-off watcher and one-slot queue in project-agent mode; posts [HANDOFF] when free (FR-006, FR-008)
   // MODIFIED-BY: [SCOPE 159 / T022] — stops the local command lane (FR-095)
   // MODIFIED-BY: [SCOPE 159 / T023] — stops the status snapshot refresh (FR-096)
+  // MODIFIED-BY: [SCOPE 165 / T009] — stops the Session Line's outbox poll and sweep
   async shutdown(): Promise<void> {
     if (this.tornDown) return;
     this.tornDown = true;
@@ -2090,6 +2126,7 @@ export class RemoteBridge {
     this.handoffWatcher?.stop(); // [SCOPE 149 / T006]
     this.handoffQueue?.stop();
     this.commandLane?.stop(); // [SCOPE 159 / T022]
+    this.sessionLine?.stop(); // [SCOPE 165 / T009]
     if (this.statusRefresh) clearInterval(this.statusRefresh); // [SCOPE 159 / T023]
     if (this.knowledgeTimer) clearInterval(this.knowledgeTimer); // [SCOPE 163 / T008]
     try {

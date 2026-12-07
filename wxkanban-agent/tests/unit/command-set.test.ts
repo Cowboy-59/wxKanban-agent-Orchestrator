@@ -17,8 +17,10 @@ import { agentsLine } from "../../apps/remote-bridge/src/autopilot-startup";
 import { isListAnswer } from "../../apps/remote-bridge/src/inbound";
 
 // [SCOPE 159 / T022] BEGIN — every command resolves; nothing else does (FR-095)
-/** How the words are typed: "skip" needs its number. */
-const typed = (w: string, argument?: "num" | "debug" | "agents"): string => (argument === "num" ? `${w} 3` : w);
+// MODIFIED-BY: [SCOPE 165 / T019] — the four Session Line commands (summary, current work, session, help) and the "text" argument
+/** How the words are typed: "skip" needs its number; "session" needs its text. */
+const typed = (w: string, argument?: "num" | "debug" | "agents" | "text"): string =>
+  argument === "num" ? `${w} 3` : argument === "text" ? `${w} fix the login test` : w;
 
 describe("FR-095 the one command list resolves every command", () => {
   it("holds the commands the room and the session share", () => {
@@ -38,6 +40,10 @@ describe("FR-095 the one command list resolves every command", () => {
       "transfer to agent",
       "triage",
       "cancel remote",
+      "summary",
+      "current work",
+      "session",
+      "help",
     ]);
   });
 

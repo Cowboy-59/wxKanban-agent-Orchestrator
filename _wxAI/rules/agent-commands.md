@@ -67,8 +67,17 @@ one command: its usage, any other spellings (`also:`), and what it does.
    worktree; the Project Agent merges it back at scope end and parks a merge conflict. Never
    resolve one yourself.
 
+7. **`summary`, `current work` and `help` are answered by the writer itself** (SCOPE-165 /
+   SPEC-165 FR-001, FR-002, FR-012). Like `status`, they write no command file, work with the
+   agent down and exit 0. `summary` prints the session's rolling summary; `current work` prints
+   the session's state, its last entry with its time, and the open blockers; `help` prints the
+   same lines as `--list`. Report **every line verbatim**, in order, and add nothing.
+
 ## Commands that keep their own rule
 
+- **`session <text>`** is for the room (SCOPE-165 / SPEC-165 FR-004): it sends work to this open
+  session. Locally the writer only prints a pointer: you are already in the session, so the
+  operator just types the work. A delivered instruction follows `_wxAI/rules/session-inbox.md`.
 - **push** keeps the local git rule (`_wxAI/rules/git.md`): never push unless the operator
   explicitly asks in the current message. The writer refuses to send it. In the room, push asks
   a person for `CONFIRMED`.

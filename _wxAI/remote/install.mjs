@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // [SCOPE 155 / T002] BEGIN — install the session-feed Stop hook (FR-002, SCOPE-132 Amendment G piece A)
+// MODIFIED-BY: [SCOPE 165 / T017] — also installs the Room Session Line hooks: the Session Inbox Stop hook, the UserPromptSubmit claim hook and the PreToolUse (Bash) push guard (FR-003, FR-005, FR-006, FR-010)
 //
 //   node _wxAI/remote/install.mjs              install or update (idempotent)
 //   node _wxAI/remote/install.mjs --check      report only; exit 1 when missing or stale
@@ -18,13 +19,28 @@ const settingsFile = (root) => join(root, '.claude', 'settings.json');
 export const OWN_MARK = '_wxAI/remote/session-feed-hook.mjs';
 const CMD = 'node "${CLAUDE_PROJECT_DIR}/_wxAI/remote/session-feed-hook.mjs"';
 
+// [SCOPE 165 / T017] The Room Session Line's hooks, owned by this installer the same way.
+export const OWN_MARKS = [
+  OWN_MARK,
+  '_wxAI/remote/session-inbox-hook.mjs',
+  '_wxAI/remote/session-claim-hook.mjs',
+  '_wxAI/remote/session-push-guard.mjs',
+];
+const cmd = (script) => 'node "${CLAUDE_PROJECT_DIR}/_wxAI/remote/' + script + '"';
+
 export function feedEntries() {
   return {
-    Stop: [{ hooks: [{ type: 'command', command: CMD, timeout: 5 }] }],
+    Stop: [
+      { hooks: [{ type: 'command', command: CMD, timeout: 5 }] },
+      { hooks: [{ type: 'command', command: cmd('session-inbox-hook.mjs'), timeout: 10 }] },
+    ],
+    UserPromptSubmit: [{ hooks: [{ type: 'command', command: cmd('session-claim-hook.mjs'), timeout: 5 }] }],
+    PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: cmd('session-push-guard.mjs'), timeout: 5 }] }],
   };
 }
 
-const owns = (e) => (e?.hooks ?? []).some((h) => typeof h?.command === 'string' && h.command.replace(/\\/g, '/').includes(OWN_MARK));
+const owns = (e) =>
+  (e?.hooks ?? []).some((h) => typeof h?.command === 'string' && OWN_MARKS.some((m) => h.command.replace(/\\/g, '/').includes(m)));
 
 function read(file) {
   if (!existsSync(file)) return {};
@@ -76,7 +92,7 @@ export function installFeed(root, { mode = 'install' } = {}) {
   const file = settingsFile(root);
   const settings = read(file);
   const status = feedStatus(settings);
-  const missingScripts = ['session-feed-hook.mjs', 'session-feed-worker.mjs'].filter((s) => !existsSync(join(root, '_wxAI', 'remote', s)));
+  const missingScripts = ['session-feed-hook.mjs', 'session-feed-worker.mjs', 'session-inbox-lib.mjs', 'session-inbox-hook.mjs', 'session-claim-hook.mjs', 'session-push-guard.mjs', 'session-inbox-watch.mjs'].filter((s) => !existsSync(join(root, '_wxAI', 'remote', s)));
   if (mode === 'check') return { status, changed: false, file, missingScripts };
   if (mode === 'uninstall') {
     if (status === 'missing') return { status, changed: false, file, missingScripts };

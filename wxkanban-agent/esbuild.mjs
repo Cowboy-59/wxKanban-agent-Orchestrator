@@ -33,6 +33,7 @@ await build({
 });
 
 // [SCOPE 149 / T008] BEGIN — bundle pino into the bridge bundles (FR-017)
+// MODIFIED-BY: [SCOPE 165 / T009] — zod is bundled too: the Session Line schema-checks every inbox, outbox and state file, and zod is not a declared kit dependency
 // The handoff audit lines use Pino. A consumer's kit install may not have pino in its tree,
 // so pino and everything it pulls in are bundled; every OTHER npm package stays external as
 // before. Only bare imports made from our own source are externalized — imports made from
@@ -45,6 +46,7 @@ const bundlePino = {
       if (args.kind === "entry-point" || /^[A-Za-z]:[\\/]/.test(args.path)) return undefined;
       if (/[\\/]node_modules[\\/]/.test(args.importer)) return undefined;
       if (args.path === "pino" || args.path.startsWith("pino/")) return undefined;
+      if (args.path === "zod" || args.path.startsWith("zod/")) return undefined; // [SCOPE 165 / T009]
       return { path: args.path, external: true };
     });
   },

@@ -30,6 +30,19 @@ export {
 
 export { DEFAULT_SCOPE_CONTENT } from './defaults.js';
 
+// Triage 2026-12-03 #7 — spec / plan / task documents derived from the scope, for create_specs and the kit.
+export {
+  splitScopeSections,
+  findScopeSection,
+  splitTaskIdPrefix,
+  numberTasks,
+  listFunctionalRequirements,
+  buildPlanFromScope,
+  type ScopeSection,
+  type SplitScope,
+  type PlanTask,
+} from './scope-documents.js';
+
 // [SCOPE 135 / T004] The checklist's Advisory group counts with the same function the warnings use.
 export {
   BOILERPLATE_FR_TITLES,

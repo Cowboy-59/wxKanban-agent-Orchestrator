@@ -21,6 +21,8 @@ import { AgentAlreadyConnectedError, ConnectionRecord } from "./connection-recor
 import { buildChildEnv } from "./child-env"; // [SCOPE 154 / T015]
 import { redactSecrets } from "./handoff-writer"; // [SCOPE 154 / T015]
 import { SessionSummaryTracker } from "./session-summary"; // [SCOPE 155 / T004]
+import { heartbeatSessionState } from "./session-inbox"; // [SCOPE 165 / T006]
+import { writeSummarySnapshot } from "./session-line"; // [SCOPE 165 / T005]
 
 // [SCOPE 102 / T004] BEGIN — remote-bridge entry point (the Project Agent)
 // MODIFIED-BY: [SCOPE 145 / T006] — fixed refusal lines; stop on SIGBREAK and stdin close; 5 s exit bound
@@ -28,6 +30,9 @@ import { SessionSummaryTracker } from "./session-summary"; // [SCOPE 155 / T004]
 // MODIFIED-BY: [SCOPE 150 / T004] — no seed or resume hooks (FR-012)
 // MODIFIED-BY: [SCOPE 150 / T006] — one-time notice for retired room keys in .env (FR-014)
 // MODIFIED-BY: [SCOPE 151 / T004] — opens, heartbeats and closes the connection record KAIN reads; another live machine refuses the start (FR-059 – FR-061)
+// MODIFIED-BY: [SCOPE 165 / T005] — the bridge reads the rolling summary for the room's summary and current work; each refresh is also kept masked on disk for the local answer (FR-001, FR-002)
+// MODIFIED-BY: [SCOPE 165 / T006] — the heartbeat carries the local session's sessionState while sharing is on (FR-003)
+// MODIFIED-BY: [SCOPE 165 / T016] — Session Line outcomes are filed through the connection record's audit route (FR-011)
 // MODIFIED-BY: [SCOPE 154 / T015] — a crash is logged to .wxai/project-agent-crash.log and posted to the room; startup names the billing path
 // MODIFIED-BY: [SCOPE 144 / T025] — the connection heartbeat also carries the bridge's Room Link state (FR-016)
 // The bridge runs only as the project's Project Agent: started by the Cockpit
@@ -192,6 +197,13 @@ async function main(): Promise<void> {
     // [SCOPE 163 / T009] Sharing off means no room summary and no question push for K.A.I.N. (FR-008);
     // the same switch the heartbeat below reads.
     shareStatus: process.env.WXKANBAN_SHARE_STATUS !== "0",
+    // [SCOPE 165 / T005] The room's summary and current work read the same tracker the heartbeat sends.
+    sessionSummary: () => (process.env.WXKANBAN_SHARE_STATUS === "0" ? null : summaryTracker.getState()),
+    // [SCOPE 165 / T016] One audit row per Session Line outcome; no record, no row (the caller logs it).
+    sessionAudit: async (body) => {
+      if (!record) throw new Error("no connection record");
+      await record.audit(body);
+    },
   });
   // MODIFIED-BY: [SCOPE 155 / T004] — the heartbeat now also carries sharing/summary/lastEntry/blockers/waitingQuestion (FR-105)
   // `WXKANBAN_SHARE_STATUS` is threaded from the VS Code extension's `wxkanban.projectAgent.shareStatus`
@@ -204,6 +216,7 @@ async function main(): Promise<void> {
     if (!sharingEnabled) return { state, sharing: false };
     await summaryTracker.refresh();
     const s = summaryTracker.getState();
+    writeSummarySnapshot(REPO_ROOT, s); // [SCOPE 165 / T005] the local summary / current work read this
     return {
       state,
       sharing: true,
@@ -211,6 +224,7 @@ async function main(): Promise<void> {
       lastEntry: s.lastEntry || undefined,
       blockers: s.blockers,
       waitingQuestion: state === "waiting" ? bridge.waitingQuestion() ?? undefined : undefined,
+      sessionState: heartbeatSessionState(REPO_ROOT), // [SCOPE 165 / T006] FR-003
     };
   }, () => bridge.roomLinkState()); // [SCOPE 151 / T004] FR-060 [SCOPE 144 / T025] FR-016
 

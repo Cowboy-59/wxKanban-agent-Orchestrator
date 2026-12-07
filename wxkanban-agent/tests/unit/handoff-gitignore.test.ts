@@ -6,6 +6,7 @@ import { join } from "path";
 import { ensureHandoffGitignore, HANDOFF_GITIGNORE_ENTRIES } from "../../core/handoff-gitignore";
 
 // [SCOPE 149 / T003] BEGIN — Handoff gitignore tests
+// MODIFIED-BY: [SCOPE 165 / T019] — the four Room Session Line entries
 describe("ensureHandoffGitignore (SPEC-149 FR-005)", () => {
   let root: string;
   beforeEach(() => {
@@ -42,6 +43,10 @@ describe("ensureHandoffGitignore (SPEC-149 FR-005)", () => {
       "**/.wxai/retired-room-keys-notice.json", // [SCOPE 150 / T006]
       "**/.wxai/agent-room.json", // SPEC-151: the room token file
       "**/.wxai/command/", // [SCOPE 159 / T022] the command lane folder
+      "**/.wxai/session-inbox/", // [SCOPE 165 / T017] the Room Session Line
+      "**/.wxai/session-outbox/",
+      "**/.wxai/session-state.json",
+      "**/.wxai/session-summary.json",
     ]);
   });
 

@@ -100,6 +100,9 @@ export function loadSpecBundle(specsRoot: string, scope: string): SpecBundle {
 
 const TABLE_ROW_RE =
   /^\|\s*(\d+)\s*\|\s*(T\d+)[:\s.]+([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/;
+// Triage 2026-12-03 #7: createspecs writes the id in the `#` column — `| T001 | Title | prio | status |`.
+const ID_TABLE_ROW_RE =
+  /^\|\s*(T\d+[a-z]?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/;
 
 // Checkbox list form: `- [ ] T004 Title` / `- [x] **T039a** [P] Title`.
 const CHECKBOX_RE = /^\s*[-*]\s+\[([ xX])\]\s+\*{0,2}(T\d+[a-z]?)\*{0,2}[:\s.]+(.+?)\s*$/;
@@ -112,11 +115,13 @@ function parseTasks(body: string): SpecTask[] {
   const table: SpecTask[] = [];
   for (const line of lines) {
     const m = line.match(TABLE_ROW_RE);
-    if (!m) continue;
-    const id = m[2] ?? "";
-    const title = stripLead(m[3] ?? "");
-    const status = (m[5] ?? "").trim();
-    table.push({ id, title, status, dependencies: [] });
+    if (m) {
+      table.push({ id: m[2] ?? "", title: stripLead(m[3] ?? ""), status: (m[5] ?? "").trim(), dependencies: [] });
+      continue;
+    }
+    const byId = line.match(ID_TABLE_ROW_RE);
+    if (!byId) continue;
+    table.push({ id: byId[1] ?? "", title: stripLead(byId[2] ?? ""), status: (byId[4] ?? "").trim(), dependencies: [] });
   }
   // A task table is the canonical index; the `### Tnnn` sections beside it
   // detail the same tasks, so reading both would double every id.
