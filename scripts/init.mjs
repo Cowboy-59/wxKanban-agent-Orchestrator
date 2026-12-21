@@ -473,11 +473,29 @@ function installChangeImpactHook() {
   console.log(r.status === 0 ? `[init] ${out}` : `[init] Change Impact hook not installed (${out || `exit ${r.status}`}).`);
 }
 // [SCOPE 137 / T017] END
+
+// [SCOPE 162 / T013] BEGIN — Project Reference: register the local stdio MCP `ref` tool (SPEC-162 FR-012)
+// install-mcp.mjs ships with the kit in _wxAI/ref/, is idempotent, and adds or refreshes only
+// its own `wxkanban-ref` entry in .mcp.json (every other entry, the hosted token included, is
+// kept). Best-effort: an older kit without it, or a failure, never blocks the install.
+function installRefMcp() {
+  const script = path.join(root, '_wxAI', 'ref', 'install-mcp.mjs');
+  if (!fs.existsSync(script)) return;
+  const r = spawnSync(process.execPath, [script, '--root', root], { cwd: root, encoding: 'utf8', windowsHide: true });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
+  console.log(r.status === 0 ? out : `[init] Project Reference MCP not registered (${out || `exit ${r.status}`}).`);
+}
+// [SCOPE 162 / T013] END
 async function main() {
   trustSystemCertificates();
   console.log('\nwxKanban kit — install\n──────────────────────');
 
   cleanupStaleKitFiles();
+
+  // [SCOPE 058 / T030] Scope check-out/check-in git hooks (FR-007): .git/hooks shims only when
+  // core.hooksPath is unset and the names are free; never overwrites. Best-effort, exits 0.
+  const scopeHooks = spawnSync(process.execPath, [path.join(root, 'scripts', 'install-scope-hooks.mjs'), '--root', root], { encoding: 'utf8', windowsHide: true });
+  if (scopeHooks.stdout?.trim()) console.log(scopeHooks.stdout.trim());
 
   await ensureDepsInstalled();
   await ensureAgentDepsInstalled();
@@ -507,6 +525,9 @@ async function main() {
   } catch (err) {
     console.log(`[init] Claude Code MCP registration skipped (${err?.message ?? err}).`);
   }
+
+  // [SCOPE 162 / T013] Project Reference: the local `wxkanban-ref` stdio MCP, beside the hosted entry.
+  installRefMcp();
 
   // [SCOPE 137 / T017] Change Impact: the AI-edit hook (after the MCP registration it relies on).
   installChangeImpactHook();

@@ -31,16 +31,30 @@ if not exist "%TARGET%" (
   exit /b 1
 )
 
+REM Resolve a real Git-Bash. Prefer the known Git for Windows locations FIRST so
+REM we never pick C:\Windows\System32\bash.exe — that is the WSL launcher stub,
+REM which fails with "<3>WSL (13 - Relay) ... execvpe(/bin/bash) failed" when no
+REM WSL distro is installed. Only fall back to a PATH lookup if Git isn't found,
+REM and reject the System32 stub even then.
 set "BASH_EXE="
-for %%B in (bash.exe) do set "BASH_EXE=%%~$PATH:B"
-if not defined BASH_EXE if exist "C:\Program Files\Git\bin\bash.exe" set "BASH_EXE=C:\Program Files\Git\bin\bash.exe"
+if exist "C:\Program Files\Git\bin\bash.exe" set "BASH_EXE=C:\Program Files\Git\bin\bash.exe"
 if not defined BASH_EXE if exist "C:\Program Files\Git\usr\bin\bash.exe" set "BASH_EXE=C:\Program Files\Git\usr\bin\bash.exe"
+if not defined BASH_EXE if exist "C:\Program Files (x86)\Git\bin\bash.exe" set "BASH_EXE=C:\Program Files (x86)\Git\bin\bash.exe"
+if defined BASH_EXE goto :havebash
 
-if not defined BASH_EXE (
-  echo wxAIGit: bash not found in PATH or default Git locations. >&2
-  exit /b 1
-)
+REM Fallback: PATH lookup, but reject the WSL System32 stub.
+set "PATH_BASH="
+for %%B in (bash.exe) do set "PATH_BASH=%%~$PATH:B"
+if not defined PATH_BASH goto :havebash
+echo %PATH_BASH%| findstr /I "\System32\" >nul
+if errorlevel 1 set "BASH_EXE=%PATH_BASH%"
 
+:havebash
+if defined BASH_EXE goto :gotbash
+echo wxAIGit: Git-Bash not found. Install Git for Windows, or ensure bash.exe is on PATH (the WSL System32 stub is not usable). >&2
+exit /b 1
+
+:gotbash
 "%BASH_EXE%" "%TARGET%" %1 %2 %3 %4 %5 %6 %7 %8 %9
 exit /b %errorlevel%
 

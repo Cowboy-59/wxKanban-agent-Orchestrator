@@ -78,7 +78,10 @@ const KIT_INCLUDE_DIRS  = ['bin', 'wxkanban-agent', '_wxAI', 'scripts', '.vscode
 // packs it. The integrity gate below is what turned an invisible omission into a build failure.
 // [SCOPE 162 / T018] THIRD-PARTY-NOTICES.md carries the Graphify NOTICE (SPEC-162 FR-017);
 // sync's KIT_FILES copies it here and this list packs it.
-const KIT_INCLUDE_FILES = ['package.json', 'package-lock.json', 'wxAIGit', 'wxAIGit.cmd', 'README_MAC_OS.md', 'tsconfig.wxdbanalyze.json', 'THIRD-PARTY-NOTICES.md'];
+// [SCOPE 058 / T030] The FR-007 scope check-out/check-in git hooks ship BY NAME — never the whole
+// `.husky/`, whose pre-push auto-bumps wxKanban's own version. Their helper and the `.git/hooks`
+// shim installer (scripts/install-scope-hooks.mjs, run by init.mjs) ride in scripts/.
+const KIT_INCLUDE_FILES = ['package.json', 'package-lock.json', 'wxAIGit', 'wxAIGit.cmd', 'README_MAC_OS.md', 'tsconfig.wxdbanalyze.json', 'THIRD-PARTY-NOTICES.md', '.husky/post-checkout', '.husky/post-merge'];
 
 // Files at exactly .claude/<name> (top-level of .claude/) that must never be
 // packed — they hold per-machine state, not kit content.
@@ -397,6 +400,12 @@ async function sha256File(filePath) {
   return hash.digest('hex');
 }
 
+// [SCOPE 058 / T030] SPEC-058 G15 — pack the POSIX launcher, shell scripts and git hooks 0755
+// whatever the build host's on-disk mode (git holds wxAIGit and scripts/wxaigit/*.sh as 100644, and
+// a release built on Windows has no exec bit at all), or the Cockpit's check-out hits EACCES.
+// Every other file keeps its on-disk mode (null = archiver's stats fallback).
+function kitFileMode(rel) { const p = rel.replace(/\\/g, '/'); return p === 'wxAIGit' || p.endsWith('.sh') || p.startsWith('.husky/') ? 0o755 : null; }
+
 // ─── Create tar.gz archive ───────────────────────────────────────────────────
 function createTarGz(files, outPath) {
   return new Promise((resolve, reject) => {
@@ -407,7 +416,7 @@ function createTarGz(files, outPath) {
     arc.on('error', reject);
     arc.pipe(out);
     for (const { full, rel } of files) {
-      arc.file(full, { name: rel });
+      arc.file(full, { name: rel, mode: kitFileMode(rel) });
     }
     arc.finalize();
   });
@@ -423,7 +432,7 @@ function createZip(files, outPath) {
     arc.on('error', reject);
     arc.pipe(out);
     for (const { full, rel } of files) {
-      arc.file(full, { name: rel });
+      arc.file(full, { name: rel, mode: kitFileMode(rel) });
     }
     arc.finalize();
   });

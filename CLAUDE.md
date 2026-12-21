@@ -50,6 +50,8 @@ wxkanban-agent dbpush --dry-run
 
 Stage is set in `.wxai/project.json`; advance via the normal lifecycle transitions.
 
+**Reference first**: to find code, a decision or a doc, query the `ref` MCP tool (or `node _wxAI/ref/ref.mjs "<query>"`) before Grep/Glob, then read only the cited lines; Grep/Glob only for an exact string or after `ref` exits 3 (ambiguous) or 4 (no match). (`_wxAI/rules/reference-first.md`)
+
 ---
 
 ## 6-Phase Workflow
