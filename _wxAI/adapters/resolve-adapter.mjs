@@ -33,6 +33,16 @@ const LOCAL_DIR = join(".wxai", "adapters");
 
 const APP_TYPES = ["web", "desktop", "mobile"];
 
+/** Section key for a bare `## Target Stack` heading that names no application type. */
+export const DEFAULT_TYPE = "default";
+
+/** ORM / data-access layers. Generic tokens (express, postgresql, vitest) must not outvote these. */
+const ORM_TOKENS = new Set([
+  "drizzle", "prisma", "typeorm", "sequelize", "knex", "mongoose", "mikro", "kysely",
+  "sqlalchemy", "django", "hibernate", "jpa", "mybatis", "gorm", "sqlx", "diesel",
+  "activerecord", "eloquent", "doctrine", "dapper", "efcore", "entity", "nhibernate", "ef",
+]);
+
 /** Lower-case, strip punctuation, collapse whitespace — so "Node.js + Express" and "node express" agree. */
 // [SCOPE 127 / T002] BEGIN — Build the shared adapter-resolution service (FR-001)
 export function normalize(text) {
@@ -70,11 +80,13 @@ export function parseStack(stackPath) {
   const src = readFileSync(stackPath, "utf-8");
   const out = {};
 
-  const sectionRe = /^##\s+Target Stack\s*[—-]\s*(\w+)\s*$/gim;
+  // Bare `## Target Stack` (no type) is ONE section of the unspecified type; em-dash, en-dash and
+  // hyphen separators are all accepted for the typed form.
+  const sectionRe = /^##[ \t]+Target Stack(?:[ \t]*[—–-][ \t]*(\w+))?[ \t]*$/gim;
   const marks = [];
   let m;
   while ((m = sectionRe.exec(src)) !== null) {
-    marks.push({ type: String(m[1]).toLowerCase(), start: m.index + m[0].length });
+    marks.push({ type: m[1] ? String(m[1]).toLowerCase() : DEFAULT_TYPE, start: m.index + m[0].length });
   }
   if (marks.length === 0) return {};
 
@@ -205,7 +217,25 @@ export const MIN_TOKEN_OVERLAP = 2;
 export function scoreAdapter(adapter, stackTokens) {
   const set = new Set(stackTokens);
   const hits = adapter.tokens.filter((t) => set.has(t));
-  return { hits, score: hits.length };
+  // ORM is a heavier dimension: a matching ORM counts double.
+  const ormHits = hits.filter((t) => ORM_TOKENS.has(t)).length;
+  return { hits, score: hits.length + ormHits };
+}
+
+/** ORM tokens a stack entry declares: any known ORM word, plus every token of an ORM-named dimension. */
+export function stackOrmTokens(entry) {
+  const out = new Set((entry.tokens ?? []).filter((t) => ORM_TOKENS.has(t)));
+  for (const [dim, choice] of Object.entries(entry.dimensions ?? {})) {
+    if (/\b(orm|data access|persistence)\b/.test(dim)) for (const t of tokenize(choice)) out.add(t);
+  }
+  return [...out];
+}
+
+/** True when both sides name an ORM and they share none — e.g. Prisma stack vs a Drizzle adapter. */
+export function ormMismatch(adapter, entry) {
+  const want = adapter.tokens.filter((t) => ORM_TOKENS.has(t));
+  const have = stackOrmTokens(entry);
+  return want.length > 0 && have.length > 0 && !want.some((t) => have.includes(t));
 }
 // [SCOPE 127 / T002] END
 
@@ -266,7 +296,9 @@ function resolvePooled({ root = process.cwd(), appType = null } = {}) {
     };
   }
 
-  const types = appType ? [normalize(appType)] : Object.keys(stack);
+  // A bare-heading stack has no type to match --app-type against; its one section serves any request.
+  const bareOnly = Object.keys(stack).length === 1 && stack[DEFAULT_TYPE];
+  const types = appType ? [bareOnly ? DEFAULT_TYPE : normalize(appType)] : Object.keys(stack);
   if (types.length === 0) {
     return {
       resolved: false,
@@ -294,8 +326,13 @@ function resolvePooled({ root = process.cwd(), appType = null } = {}) {
     const entry = stack[type];
     if (!entry) continue;
     for (const a of adapters) {
-      if (a.appType && a.appType !== type) continue;
+      if (a.appType && appType && a.appType !== normalize(appType)) continue;
+      if (a.appType && !appType && type !== DEFAULT_TYPE && a.appType !== type) continue;
       const { hits, score } = scoreAdapter(a, entry.tokens);
+      if (ormMismatch(a, entry)) {
+        excluded.push({ name: a.name, appType: type, missing: [`orm (${stackOrmTokens(entry).join(" ")})`], score, hits });
+        continue;
+      }
       const missing = missingRequirements(a, entry.tokens);
       if (missing.length > 0) {
         excluded.push({ name: a.name, appType: type, missing, score, hits });

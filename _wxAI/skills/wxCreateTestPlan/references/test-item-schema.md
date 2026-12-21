@@ -54,7 +54,7 @@ the required `flow` object; the assertions live in `steps[].expected` and stay P
 | `navAction` | string | The single interaction that navigates (`click submit`, `click the Dashboard nav link`). | driven by a Playwright locator |
 | `destRoute` | string | Expected destination route after `navAction` (`/dashboard`). | `await expect(page).toHaveURL(/\/dashboard$/)` |
 | `backTo` | string \| null | Expected route after back-navigation (browser back or an in-app Back control); `null` if the flow is one-way. | pathname equals `backTo` |
-| `elements` | object[] | Screen elements exercised on `destRoute`: `[{ selector, assert, value }]` where `assert` ∈ `visible` \| `text-equals` \| `enabled` \| `toast-equals` \| `count-equals`. | the named Playwright assertion |
+| `elements` | object[] | Screen elements exercised on `destRoute`: `[{ selector, assert, value }]` (`selector` is a locator: a CSS/`data-testid` selector, a role locator such as `role=button[name="Save"]` (driven by `page.getByRole`), or a label locator such as `label=Email` (driven by `page.getByLabel`); prefer the most user-facing one that is stable) where `assert` ∈ `visible` \| `text-equals` \| `enabled` \| `toast-equals` \| `count-equals`. | the named Playwright assertion |
 
 Rules for flow items:
 
@@ -291,7 +291,9 @@ clarification is recorded in that document (see the insert mapping).
     "elements": [
       { "selector": "h1[data-testid=dashboard-title]", "assert": "text-equals", "value": "Dashboard" },
       { "selector": "[data-testid=board-columns]", "assert": "visible", "value": null },
-      { "selector": "[data-testid=board-columns] > [role=listbox]", "assert": "count-equals", "value": 3 }
+      { "selector": "[data-testid=board-columns] > [role=listbox]", "assert": "count-equals", "value": 3 },
+      { "selector": "role=button[name=\"New task\"]", "assert": "enabled", "value": null },
+      { "selector": "label=Search", "assert": "visible", "value": null }
     ]
   },
   "postconditions": [

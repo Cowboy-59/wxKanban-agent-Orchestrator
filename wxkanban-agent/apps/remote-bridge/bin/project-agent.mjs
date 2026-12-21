@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // [SCOPE 134 / T032] BEGIN — project agent launcher (SCOPE-132 Amendment A, FR-030/034)
+// [SCOPE 165 / T025] MODIFIED-BY — DQ-16: the agent itself starts with WXAI_REMOTE=1
 //
 // Starts the kit's per-project agent: the SCOPE-102 bridge in `--project-agent` mode.
 // Used by the Dev Cockpit (manual start, and auto-start on VS Code startup when the
@@ -21,7 +22,9 @@ const projectRoot = path.resolve(agentRoot, '..');
 const dist = path.join(agentRoot, 'dist', 'remote-bridge.cjs');
 const src = path.join(agentRoot, 'apps', 'remote-bridge', 'src', 'main.ts');
 
-const env = { ...process.env, WXKANBAN_REPO_ROOT: projectRoot };
+// SPEC-165 FR-005 (DQ-16): the agent is never a local session. Marked here, every process it
+// starts inherits the mark, so none of them claims the Session Inbox or takes a room instruction.
+const env = { ...process.env, WXKANBAN_REPO_ROOT: projectRoot, WXAI_REMOTE: '1' };
 const args = ['--project-agent', ...process.argv.slice(2)];
 
 let cmd;
@@ -41,7 +44,7 @@ if (existsSync(dist)) {
   cmd = [tsx, src, ...args];
 }
 
-const child = spawn(process.execPath, cmd, { stdio: 'inherit', cwd: projectRoot, env });
+const child = spawn(process.execPath, cmd, { stdio: 'inherit', windowsHide: true, cwd: projectRoot, env });
 // Forward stop signals so the bridge's own teardown (disconnect notice, lock release) runs.
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill(sig));
 child.on('exit', (code) => process.exit(code ?? 0));

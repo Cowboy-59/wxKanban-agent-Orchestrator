@@ -35,7 +35,7 @@ if (existsSync(envPath)) {
 
 // Shipped build: run the compiled bundle directly with node (no tsx needed).
 if (existsSync(distCli)) {
-  const proc = spawn(process.execPath, [distCli, ...process.argv.slice(2)], { stdio: 'inherit' });
+  const proc = spawn(process.execPath, [distCli, ...process.argv.slice(2)], { stdio: 'inherit', windowsHide: true });
   proc.on('exit', (code) => process.exit(code ?? 0));
   proc.on('error', (err) => {
     console.error(`wxai: failed to launch ${distCli}`);
@@ -71,7 +71,7 @@ if (!tsxEntry) {
 }
 
 const proc = spawn(process.execPath, [tsxEntry, cli, ...process.argv.slice(2)], {
-  stdio: 'inherit',
+  stdio: 'inherit', windowsHide: true,
 });
 proc.on('exit', (code) => process.exit(code ?? 0));
 proc.on('error', (err) => {
@@ -88,7 +88,7 @@ proc.on('error', (err) => {
 function ensureDeps(kitRoot, tag) {
   console.error(`[${tag}] dependencies missing -> running \`npm install\` at ${kitRoot} (first run)...`);
   try {
-    execSync('npm install --no-fund', { cwd: kitRoot, stdio: 'inherit' });
+    execSync('npm install --no-fund', { cwd: kitRoot, stdio: 'inherit', windowsHide: true });
   } catch (err) {
     console.error(`[${tag}] npm install failed: ${err.message}`);
     console.error(`[${tag}] Fix the error above, then re-run the command or run \`npm install\` manually.`);
@@ -96,7 +96,7 @@ function ensureDeps(kitRoot, tag) {
   }
   try {
     console.error(`[${tag}] running \`npm audit fix\`...`);
-    execSync('npm audit fix', { cwd: kitRoot, stdio: 'inherit' });
+    execSync('npm audit fix', { cwd: kitRoot, stdio: 'inherit', windowsHide: true });
   } catch (err) {
     console.error(`[${tag}] npm audit fix left unresolved advisories (continuing): ${err.message}`);
   }

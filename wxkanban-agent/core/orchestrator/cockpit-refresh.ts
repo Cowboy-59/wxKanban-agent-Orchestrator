@@ -1,74 +1,101 @@
-import { spawn, spawnSync } from "child_process";
+import { spawnSync } from "child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "fs";
+import { basename, isAbsolute, join } from "path";
 
-// Resolve the VS Code CLI across platforms. On Windows it's `code.cmd`, which
-// Node can only spawn through the shell. On macOS/Linux `code` is frequently NOT
-// on PATH (VS Code requires the manual "Shell Command: Install 'code' command in
-// PATH"), so probe the standard install locations before falling back to bare
-// `code`. Returns the launch command plus whether it needs a shell.
-// WXKANBAN_CODE_BIN overrides everything (escape hatch for non-standard installs).
-function resolveCodeCli(): { cmd: string; shell: boolean } {
-  if (process.env.WXKANBAN_CODE_BIN) {
-    return { cmd: process.env.WXKANBAN_CODE_BIN, shell: process.platform === "win32" };
+// [SCOPE 167 / T005] BEGIN — editor-CLI resolver: reads .wxai/editor.json first (FR-002)
+// MODIFIED-BY: [SCOPE 174 / T001] — probe list moved to editorCliCandidates (same order, same commands)
+// Order: WXKANBAN_CODE_BIN override; the editor descriptor the extension writes on
+// activation (.wxai/editor.json, cliPath then cliDir); the wxperts Fork Pin CLI (rscode, the
+// applicationName in the fork's port/product.json); then the VS Code list. Windows
+// keeps the shell-launched launcher. Returns the launch command, whether it needs a
+// shell, and the detected CLI name so install and help text can name it.
+const FORK_CLI = "rscode";
+
+function editorDescriptorPaths(): { cliPath: string | null; cliDir: string | null } {
+  try {
+    const parsed = JSON.parse(readFileSync(join(process.cwd(), ".wxai", "editor.json"), "utf8")) as { cliPath?: unknown; cliDir?: unknown };
+    return {
+      cliPath: typeof parsed.cliPath === "string" && parsed.cliPath.length > 0 ? parsed.cliPath : null,
+      cliDir: typeof parsed.cliDir === "string" && parsed.cliDir.length > 0 ? parsed.cliDir : null,
+    };
+  } catch {
+    return { cliPath: null, cliDir: null }; // no descriptor yet (or unreadable): fall through to probing
   }
-  if (process.platform === "win32") return { cmd: "code.cmd", shell: true };
-  const candidates = [
+}
+
+function cliResponds(cmd: string): boolean {
+  try {
+    const probe = spawnSync(cmd, ["--version"], { stdio: "ignore", timeout: 3000, windowsHide: true });
+    return !probe.error && probe.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function resolveCodeCli(): { cmd: string; shell: boolean; name: string } {
+  if (process.env.WXKANBAN_CODE_BIN) {
+    const override = process.env.WXKANBAN_CODE_BIN;
+    return { cmd: override, shell: process.platform === "win32", name: basename(override) };
+  }
+  // Only an absolute path from the descriptor is trusted: .wxai/editor.json is machine-local and gitignored.
+  const desc = editorDescriptorPaths();
+  if (desc.cliPath && isAbsolute(desc.cliPath) && cliResponds(desc.cliPath)) {
+    return { cmd: desc.cliPath, shell: process.platform === "win32", name: basename(desc.cliPath) };
+  }
+  if (process.platform === "win32") return { cmd: "code.cmd", shell: true, name: "code" };
+  // cliPath was probed above, so the shared list is asked for cliDir and PATH names only.
+  for (const cmd of editorCliCandidates({ cliPath: null, cliDir: desc.cliDir })) {
+    if (cliResponds(cmd)) return { cmd, shell: false, name: basename(cmd) };
+  }
+  return { cmd: "code", shell: false, name: "code" }; // best-effort; the spawn error handler swallows ENOENT
+}
+// [SCOPE 167 / T005] END
+
+// [SCOPE 174 / T001] BEGIN — editorCliCandidates: the resolver's probe order as a pure list (pinned by tests)
+// Order after the WXKANBAN_CODE_BIN override and the win32 launcher: descriptor cliPath (when absolute), then the
+// running editor's own bin folder (fork name first, then code), then PATH names, then the fixed install locations.
+// The own bin folder is probed before any PATH name, so a fork on PATH cannot take over a stable install.
+// scripts/lib/sideload-text.mjs keeps the same order for release.mjs; scripts/lib/editor-cli-order.json pins both.
+export function editorCliCandidates(desc: { cliPath: string | null; cliDir: string | null }): string[] {
+  const dir = desc.cliDir;
+  return [
+    ...(desc.cliPath && isAbsolute(desc.cliPath) ? [desc.cliPath] : []),
+    ...(dir ? [join(dir, FORK_CLI), join(dir, "code")] : []),
+    FORK_CLI,
     "code",
     "/usr/local/bin/code",
     "/opt/homebrew/bin/code",
     "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
     "/Applications/VSCodium.app/Contents/Resources/app/bin/codium",
   ];
-  for (const cmd of candidates) {
-    try {
-      const probe = spawnSync(cmd, ["--version"], { stdio: "ignore", timeout: 3000, windowsHide: true });
-      if (!probe.error && probe.status === 0) return { cmd, shell: false };
-    } catch {
-      /* try the next candidate */
-    }
-  }
-  return { cmd: "code", shell: false }; // best-effort; the spawn error handler swallows ENOENT
 }
+// [SCOPE 174 / T001] END
 
-// [SCOPE 042 / T021] BEGIN — emitCockpitRefresh (best-effort IDE refresh ping)
-// The VS Code Dev Cockpit (spec 042) registers a URI handler at
-// vscode://wxperts.wxkanban-dev-cockpit/refresh. After dbpush or implement
-// changes the project's remaining work, we ping that URI so the cockpit
-// re-queries MCP immediately instead of waiting for its fallback poll.
+// [SCOPE 167 / T006] BEGIN — emitCockpitRefresh: signal file, no editor URL ping (replaces 042/T021)
+// After dbpush or implement changes the project's remaining work, the agent touches
+// .wxai/cockpit-refresh. The Dev Cockpit watches that file and re-queries MCP within
+// 2 s in both VS Code and the Fork Pin (SPEC-167 FR-003). No editor URL is pinged.
 //
-// This is strictly fire-and-forget: `code` may not be on PATH, no editor
-// window may be open, or the consumer may not use VS Code at all. Every failure
-// is swallowed — emitting a refresh must NEVER affect the exit status of the
-// command that triggered it. Set WXKANBAN_NO_COCKPIT_REFRESH=1 to disable.
-const COCKPIT_REFRESH_URI = "vscode://wxperts.wxkanban-dev-cockpit/refresh";
-
+// Fire-and-forget: every failure is swallowed, so emitting a refresh must NEVER affect
+// the exit status of the command that triggered it. Set WXKANBAN_NO_COCKPIT_REFRESH=1
+// to disable.
 export function emitCockpitRefresh(): void {
   if (process.env.WXKANBAN_NO_COCKPIT_REFRESH) return;
   try {
-    const { cmd, shell } = resolveCodeCli();
-    // On Windows `code.cmd` must run via the shell; pass ONE command string (the
-    // URI is a fixed constant) to avoid the DEP0190 warning that shell:true + an
-    // args array emits. macOS/Linux use the resolved binary with no shell.
-    //
-    // windowsHide guards the case where the kit runs from a parent with no console
-    // of its own (VS Code's extension host, a service): a console child would then
-    // be given a fresh, VISIBLE console window. Measured on Windows 10 with a
-    // console-owning parent, `detached` alone was already clean and dropping it in
-    // favour of windowsHide was strictly worse (it allocated a conhost), so
-    // `detached` STAYS and windowsHide is added alongside it. Do not swap one for
-    // the other without re-measuring — the interaction is not what the docs imply.
-    const child = shell
-      ? spawn(`${cmd} --open-url "${COCKPIT_REFRESH_URI}"`, { stdio: "ignore", detached: true, shell: true, windowsHide: true })
-      : spawn(cmd, ["--open-url", COCKPIT_REFRESH_URI], { stdio: "ignore", detached: true, shell: false, windowsHide: true });
-    // Never let a missing `code` binary surface as an unhandled error.
-    child.on("error", () => undefined);
-    child.unref();
+    const dir = join(process.cwd(), ".wxai");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "cockpit-refresh");
+    // Rewrite the content every time: a content write is reported as a change by every watcher
+    // backend, where an mtime-only touch is not always reported (review finding, 2026-12-20).
+    writeFileSync(file, `${new Date().toISOString()}\n`, "utf8");
   } catch {
     /* best-effort only */
   }
 }
-// [SCOPE 042 / T021] END
+// [SCOPE 167 / T006] END
 
 // [SCOPE 042 / T038] BEGIN — ensureCockpitUpToDate (opportunistic self-heal)
+// [SCOPE 167 / T005] MODIFIED-BY — manual-install text names the CLI the resolver detected (FR-002)
 // MODIFIED-BY: SCOPE-086 — Marketplace-only. The Dev Cockpit is published to the
 // public VS Code Marketplace (`wxperts.wxkanban-dev-cockpit`) and the kit no
 // longer bundles or ships a `.vsix`. Install and UPDATE both come from the
@@ -114,13 +141,15 @@ export function ensureCockpitUpToDate(): void {
       // SCOPE-086 FR-002: the auto-install could not run (no `code` on PATH or the
       // gallery is unreachable). Never leave the customer with a silently-missing
       // cockpit — print an actionable, copy-pasteable manual path.
+      // SPEC-167 FR-002: name the CLI this run detected, not a fixed one.
+      const { name: cliName } = resolveCodeCli();
       console.error(
         [
           "[cockpit] Could not auto-install the Dev Cockpit from the Marketplace. Install it manually:",
-          '  • VS Code: Extensions panel → search "wxKanban Dev Cockpit" → Install',
-          `  • Or CLI:  code --install-extension ${COCKPIT_EXTENSION_ID}`,
-          "  If `code` is not found, add it to PATH — VS Code: Ctrl/Cmd+Shift+P →",
-          "  \"Shell Command: Install 'code' command in PATH\".",
+          '  • Editor: Extensions panel → search "wxKanban Dev Cockpit" → Install',
+          `  • Or CLI:  ${cliName} --install-extension ${COCKPIT_EXTENSION_ID}`,
+          `  If '${cliName}' is not found, add it to PATH — Ctrl/Cmd+Shift+P →`,
+          `  "Shell Command: Install '${cliName}' command in PATH".`,
         ].join("\n"),
       );
     }

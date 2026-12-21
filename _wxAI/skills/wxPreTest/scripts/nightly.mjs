@@ -222,6 +222,7 @@ async function cmdPlan(root) {
 // [SCOPE 140 / T001] END
 
 // [SCOPE 140 / T001] BEGIN — Driving one item: its automation, or the Designated Agent (FR-001)
+// [SCOPE 165 / T040] MODIFIED-BY — the Designated Agent's environment carries WXAI_REMOTE=1 (FR-005)
 function runCommand(cmd, args, { cwd, env, timeoutMs = 60 * 60_000, input = null }) {
   return new Promise((resolveRun) => {
     const started = Date.now();
@@ -264,7 +265,7 @@ function itemRunner(ctx) {
       rmSync(recordFile, { force: true });
       const prompt = agentPrompt(ctx, item, attempt);
       const started = Date.now();
-      await runCommand(...splitCmd(fill(ctx.n.agentCommand, vars)), { cwd: ctx.root, env: { ...env, NIGHTLY_PROMPT: prompt }, timeoutMs: 90 * 60_000, input: prompt });
+      await runCommand(...splitCmd(fill(ctx.n.agentCommand, vars)), { cwd: ctx.root, env: { ...env, NIGHTLY_PROMPT: prompt, WXAI_REMOTE: '1' }, timeoutMs: 90 * 60_000, input: prompt });
       if (!existsSync(recordFile)) return { status: 'unresolved', reason: 'the Designated Agent ended without recording a result', durationMs: Date.now() - started };
       const rec = JSON.parse(readFileSync(recordFile, 'utf8'));
       return { status: rec.status, durationMs: rec.durationMs ?? Date.now() - started, error: rec.error ?? null, evidence: rec.evidence ?? null, patchFile: rec.patch ?? null };
@@ -310,6 +311,7 @@ function cmdRecord(root) {
 // [SCOPE 140 / T001] BEGIN — The run: refusal, wait, sign-in, test, clean up, scan, summarize, evidence
 // MODIFIED-BY: [SCOPE 140 / T017] — a full run when nightly.fullNext or --full; the flag clears after it
 // MODIFIED-BY: [SCOPE 140 / T018] — each first-attempt pass is signed off with project.sign_off_test
+// [SCOPE 165 / T040] MODIFIED-BY — the usability helper agent's environment carries WXAI_REMOTE=1 (FR-005)
 async function cmdRun(root) {
   const startedAt = new Date();
   const runId = `n-${startedAt.toISOString().slice(0, 16).replace(/[-:T]/g, '')}-${randomBytes(2).toString('hex')}`;
@@ -533,7 +535,7 @@ async function runHelper({ browser, cfg, n, account, values, root, runId, mcp })
       `The app is at ${cfg.entryPath.appUrl ?? n.appUrl}; load the Playwright storage state at ${statePath}. Change nothing: do not save, submit or delete.`,
       `Write ONLY a JSON array to ${outFile}: [{ "screen": "<path>", "issue": "<short-kebab-id>", "detail": "<what a user would notice>" }]. These are Observations, never pass/fail.`,
     ].join('\n');
-    await runCommand(n.agentCommand[0], n.agentCommand.slice(1), { cwd: root, env: { NIGHTLY_PROMPT: prompt, NIGHTLY_RUN_ID: runId, WXAI_UNATTENDED: '1' }, timeoutMs: 45 * 60_000, input: prompt });
+    await runCommand(n.agentCommand[0], n.agentCommand.slice(1), { cwd: root, env: { NIGHTLY_PROMPT: prompt, NIGHTLY_RUN_ID: runId, WXAI_UNATTENDED: '1', WXAI_REMOTE: '1' }, timeoutMs: 45 * 60_000, input: prompt });
     try {
       for (const o of JSON.parse(readFileSync(outFile, 'utf8'))) if (o?.screen && o?.issue) observations.push({ screen: String(o.screen), issue: String(o.issue).slice(0, 60), detail: String(o.detail ?? '').slice(0, 500) });
     } catch {
@@ -621,6 +623,7 @@ async function sendRunEvent(mcp, s) {
 
 // [SCOPE 140 / T011] BEGIN — install / uninstall / dismiss commands
 // MODIFIED-BY: [SCOPE 140 / T017] — install --full-first sets nightly.fullNext
+// MODIFIED-BY: [SCOPE 165 / T041] — runCommand exported for its output-bound test (TC-FN-414-B1)
 function cmdInstall(root) {
   const { nightly } = loadConfig(root);
   const n = nightlyDefaults(nightly ?? {});
@@ -661,7 +664,7 @@ function cmdDismiss(root) {
   return 0;
 }
 
-export { residue };
+export { residue, runCommand };
 // [SCOPE 140 / T011] END
 
 // [SCOPE 140 / T001] BEGIN — Entry point

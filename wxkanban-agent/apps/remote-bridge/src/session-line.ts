@@ -24,6 +24,7 @@ import {
   outboxExists,
   readSessionState,
   sessionOpen,
+  settleExpired,
   sweepInbox,
   writeInstruction,
   type OutboxRecord,
@@ -183,8 +184,9 @@ export class AllowRemoteGate {
 // [SCOPE 165 / T015] END
 
 // [SCOPE 165 / T016] BEGIN — The audit body the agent sends; the server route accepts exactly these (FR-011)
+// [SCOPE 165 / T039] MODIFIED-BY — outcome post_failed: a reply or expiry line given up after an hour of failed posts (DQ-36)
 export type SessionAuditBody =
-  | { action: "agent.session.instruction"; outcome: "delivered" | "expired" | "refused_allowremote"; senderUserId: string }
+  | { action: "agent.session.instruction"; outcome: "delivered" | "expired" | "refused_allowremote" | "post_failed"; senderUserId: string }
   | { action: "agent.status.read"; command: "summary" | "current work"; senderUserId: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -196,6 +198,8 @@ export function auditableSender(id: string | undefined): string | null {
 // [SCOPE 165 / T016] END
 
 // [SCOPE 165 / T009] BEGIN — The Session Line: the room's four commands, the outbox poll and the 4-hour sweep (FR-004, FR-008, FR-009)
+// [SCOPE 165 / T033] MODIFIED-BY — timers catch a failed post (DQ-35)
+// [SCOPE 165 / T039] MODIFIED-BY — outbox and expiry files are deleted only after their post succeeded; one poll or sweep at a time (DQ-36)
 export const SENT_TO_SESSION_LINE = "Sent to the session";
 export const SESSION_NEEDS_TEXT_LINE = "session needs text: session <text>. Nothing was sent.";
 export const SESSION_NEEDS_SENDER_LINE = "session needs a person's message in the room: the sender could not be identified. Nothing was sent.";
@@ -218,6 +222,7 @@ export interface SessionLineSender {
 
 export interface SessionLineOptions {
   repoRoot: string;
+  /** Resolves to `false` (or rejects) when the room post failed; anything else counts as posted (T039). */
   post: (text: string) => Promise<unknown>;
   gate: AllowRemoteGate;
   /** The tracker's current state; null when sharing never produced one. */
@@ -235,6 +240,11 @@ export interface SessionLineOptions {
 export class SessionLine {
   private pollTimer?: ReturnType<typeof setInterval>;
   private sweepTimer?: ReturnType<typeof setInterval>;
+  /** A poll or sweep still running: the timers skip a tick rather than post a file twice (T039). */
+  private polling = false;
+  private sweeping = false;
+  /** When each kept file's posts first failed; the one-hour give-up clock (session-inbox.ts). */
+  private readonly failures = new Map<string, number>();
 
   constructor(private readonly opts: SessionLineOptions) {}
 
@@ -316,48 +326,111 @@ export class SessionLine {
     }
   }
 
-  /** Drains the outbox once: a delivery is audited, a reply is posted (FR-008, FR-011). Exposed for tests. */
-  async pollOutbox(): Promise<void> {
-    if (!outboxExists(this.opts.repoRoot)) return;
-    const records: OutboxRecord[] = [];
-    drainOutbox(this.opts.repoRoot, {
-      onRecord: (rec) => records.push(rec),
-      onMalformed: (name) => this.log?.warn({ event: "malformed", file: name, where: "outbox" }, "malformed session outbox file deleted unrun"),
-    });
-    for (const rec of records) {
-      if (rec.kind === "delivered") {
-        this.log?.info({ event: "delivered", instructionId: rec.instructionId }, "session instruction delivered");
-        const senderUserId = auditableSender(rec.senderUserId);
-        if (senderUserId) await this.audit({ action: "agent.session.instruction", outcome: "delivered", senderUserId });
-      } else {
-        this.log?.info({ event: "reply", instructionId: rec.instructionId, pushRefused: rec.pushRefused === true }, "session reply posted");
-        await this.opts.post(formatReply(rec));
-      }
+  /** The room post as a success flag: `false` or a throw is a failed post, anything else posted. */
+  private async posted(text: string, event: "outbox-poll-failed" | "sweep-failed"): Promise<boolean> {
+    try {
+      return (await this.opts.post(text)) !== false;
+    } catch (err) {
+      // Same events and messages as the timers' own catch (DQ-35); the file stays for the next run.
+      this.log?.warn({ event, err: (err as Error).message }, event === "sweep-failed" ? "session sweep failed" : "session outbox poll failed");
+      return false;
     }
   }
 
-  /** Deletes what nobody took within 4 hours: one expiry line and one audit row each (FR-009). Exposed for tests. */
+  /** A file whose posts failed for an hour: logged, audited `post_failed`, then deleted by the drain (DQ-36). */
+  private async gaveUp(kind: string, instructionId: string, senderUserId: string): Promise<void> {
+    this.log?.warn({ event: "post-given-up", kind, instructionId }, "session post given up after an hour of failures");
+    const sender = auditableSender(senderUserId);
+    if (sender) await this.audit({ action: "agent.session.instruction", outcome: "post_failed", senderUserId: sender });
+  }
+
+  /**
+   * Drains the outbox once: a delivery is audited, a reply is posted (FR-008, FR-011). A file goes
+   * only after its post succeeded; a failed post is retried on the next poll (T039). Exposed for tests.
+   */
+  async pollOutbox(): Promise<void> {
+    if (this.polling || !outboxExists(this.opts.repoRoot)) return;
+    this.polling = true;
+    try {
+      await drainOutbox(
+        this.opts.repoRoot,
+        {
+          onRecord: async (rec) => {
+            if (rec.kind === "delivered") {
+              this.log?.info({ event: "delivered", instructionId: rec.instructionId }, "session instruction delivered");
+              const senderUserId = auditableSender(rec.senderUserId);
+              if (senderUserId) await this.audit({ action: "agent.session.instruction", outcome: "delivered", senderUserId });
+              return true;
+            }
+            const ok = await this.posted(formatReply(rec), "outbox-poll-failed");
+            if (ok) this.log?.info({ event: "reply", instructionId: rec.instructionId, pushRefused: rec.pushRefused === true }, "session reply posted");
+            return ok;
+          },
+          onMalformed: (name) => this.log?.warn({ event: "malformed", file: name, where: "outbox" }, "malformed session outbox file deleted unrun"),
+          onGaveUp: (rec) => this.gaveUp(rec.kind, rec.instructionId, rec.senderUserId),
+        },
+        { now: () => this.now().getTime(), failures: this.failures },
+      );
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  /**
+   * Takes what nobody took within 4 hours out of the Inbox, then posts one expiry line and writes one
+   * audit row each (FR-009). The file stays until its line is posted; a failed post is retried on the
+   * next sweep and given up after an hour (T039). Exposed for tests.
+   */
   async sweep(): Promise<void> {
-    const expired: Parameters<typeof expiryLine>[0][] = [];
-    sweepInbox(this.opts.repoRoot, this.now(), {
-      onExpired: (i) => expired.push(i),
-      onMalformed: (name) => this.log?.warn({ event: "malformed", file: name, where: "inbox" }, "malformed session instruction deleted unrun"),
-    });
-    for (const i of expired) {
-      this.log?.info({ event: "expired", instructionId: i.id }, "session instruction expired");
-      await this.opts.post(expiryLine(i));
-      const senderUserId = auditableSender(i.senderUserId);
-      if (senderUserId) await this.audit({ action: "agent.session.instruction", outcome: "expired", senderUserId });
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      sweepInbox(this.opts.repoRoot, this.now(), {
+        onExpired: () => undefined, // settled below, once each, from the set-aside file
+        onMalformed: (name) => this.log?.warn({ event: "malformed", file: name, where: "inbox" }, "malformed session instruction deleted unrun"),
+      });
+      await settleExpired(
+        this.opts.repoRoot,
+        {
+          onExpired: async (i) => {
+            const ok = await this.posted(expiryLine(i), "sweep-failed");
+            if (!ok) return false;
+            this.log?.info({ event: "expired", instructionId: i.id }, "session instruction expired");
+            const senderUserId = auditableSender(i.senderUserId);
+            if (senderUserId) await this.audit({ action: "agent.session.instruction", outcome: "expired", senderUserId });
+            return true;
+          },
+          onGaveUp: (i) => this.gaveUp("expired", i.id, i.senderUserId),
+          onMalformed: (name) => this.log?.warn({ event: "malformed", file: name, where: "inbox" }, "malformed expired session instruction deleted unrun"),
+        },
+        { now: () => this.now().getTime(), failures: this.failures },
+      );
+    } finally {
+      this.sweeping = false;
     }
   }
 
   start(): void {
     if (this.pollTimer) return;
-    this.pollTimer = setInterval(() => void this.pollOutbox(), this.opts.pollMs ?? OUTBOX_POLL_MS);
+    this.pollTimer = setInterval(
+      () =>
+        void this.pollOutbox().catch((err: unknown) => {
+          this.log?.warn({ event: "outbox-poll-failed", err: (err as Error).message }, "session outbox poll failed");
+        }),
+      this.opts.pollMs ?? OUTBOX_POLL_MS,
+    );
     this.pollTimer.unref?.();
-    this.sweepTimer = setInterval(() => void this.sweep(), this.opts.sweepMs ?? SWEEP_MS);
+    this.sweepTimer = setInterval(
+      () =>
+        void this.sweep().catch((err: unknown) => {
+          this.log?.warn({ event: "sweep-failed", err: (err as Error).message }, "session sweep failed");
+        }),
+      this.opts.sweepMs ?? SWEEP_MS,
+    );
     this.sweepTimer.unref?.();
-    void this.sweep();
+    void this.sweep().catch((err: unknown) => {
+      this.log?.warn({ event: "sweep-failed", err: (err as Error).message }, "session sweep failed");
+    });
   }
 
   stop(): void {

@@ -55,7 +55,7 @@ const allowEmpty = flag('allow-empty');
 
 // ---------------------------------------------------------------------------- file walk
 
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'drizzle-out', '.git', 'coverage', '__pycache__']);
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', '.next', 'drizzle-out', '.git', 'coverage', '__pycache__']);
 const SKIP_FILE = /\.(test|spec|d)\.ts$/;
 
 function walk(dir, acc = []) {
@@ -69,8 +69,9 @@ function walk(dir, acc = []) {
   return acc;
 }
 
-const scanDirs = ['src', 'scripts'].map((d) => join(root, d)).filter(existsSync);
-const files = (scanDirs.length ? scanDirs : [root]).flatMap((d) => walk(d)).sort();
+// Feedback 4439e174 (triage 2026-12-12 N1): walk the whole --root, not only `src` and `scripts`
+// under it, so source in any other folder is inventoried. SKIP_DIRS still prunes build output.
+const files = walk(root).sort();
 
 // ---------------------------------------------------------------------------- stack guard
 

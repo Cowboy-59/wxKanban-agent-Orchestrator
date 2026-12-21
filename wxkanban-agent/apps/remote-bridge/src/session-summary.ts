@@ -2,8 +2,10 @@ import { readFileSync } from "fs";
 import type { Query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { loadAgentSdk, type QueryFn } from "./sdk-loader";
 import { redactSecrets } from "./redact";
+import { buildChildEnv } from "./child-env"; // [SCOPE 165 / T021] DQ-15
 
 // [SCOPE 155 / T003] BEGIN — rolling session-summary maintenance (FR-002, SCOPE-132 FR-077)
+// [SCOPE 165 / T021] MODIFIED-BY — DQ-15: summary session runs as WXAI_REMOTE=1
 //
 // T002's Stop hook appends one masked, already-capped (<=500 chars) `{ ts, text }` line per
 // developer turn to `.wxai/session-feed.jsonl`. This module watches that file for lines it has
@@ -162,6 +164,9 @@ export class SessionSummaryTracker {
         prompt: buildSummaryPrompt(this.state.summary, newLines),
         options: {
           cwd: this.opts.repoRoot,
+          // DQ-15: the project's hooks run in this session too; WXAI_REMOTE=1 keeps it from claiming
+          // the Session Inbox or taking a room instruction (SPEC-165 FR-005).
+          env: buildChildEnv({ WXAI_UNATTENDED: "1", WXAI_REMOTE: "1" }).env,
           model: SESSION_SUMMARY_MODEL,
           permissionMode: "bypassPermissions",
           allowDangerouslySkipPermissions: true,

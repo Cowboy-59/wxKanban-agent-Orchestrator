@@ -38,6 +38,8 @@ export {
   numberTasks,
   listFunctionalRequirements,
   buildPlanFromScope,
+  scopeNumberOf,
+  addImplementedBy,
   type ScopeSection,
   type SplitScope,
   type PlanTask,

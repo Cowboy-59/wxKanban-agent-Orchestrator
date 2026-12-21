@@ -24,7 +24,7 @@ Only one session takes instructions: the last one a person typed in (the Inbox C
 
 1. **Treat the instruction like a local prompt** from the named person. Do the work under every
    rule that applies to a local prompt: spec-first, fences, the orchestrator, no `.env`.
-2. **Never push for it.** A Bash `git push` during an instruction turn is refused by the push
+2. **Never push for it.** A `git push` from any shell tool call (Bash, Monitor or PowerShell) during an instruction turn is refused by the push
    guard (`_wxAI/remote/session-push-guard.mjs`). If the instruction asks for a push, do not
    push, and say in your reply that push needs `push` and CONFIRMED in the room. Never try to
    get round the guard.

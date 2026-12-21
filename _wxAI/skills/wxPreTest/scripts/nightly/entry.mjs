@@ -19,17 +19,23 @@ export const ENTRA_STATEMENT = 'Entra ID sign-in is not tested nightly; it stays
 export function checkEntryPath(entryPath, accounts) {
   const problems = [];
   if (!entryPath) return ['no Entry Path is configured (docs-workspace/config.json entryPath)'];
-  if (!['direct', 'portal'].includes(entryPath.kind)) problems.push('entryPath.kind must be "direct" or "portal"');
-  if (!entryPath.signInUrl) problems.push('entryPath.signInUrl is required');
-  const sel = entryPath.selectors ?? {};
-  for (const k of ['username', 'password', 'submit', 'signedIn']) if (!sel[k]) problems.push(`entryPath.selectors.${k} is required`);
+  if (!['direct', 'portal', 'public'].includes(entryPath.kind)) problems.push('entryPath.kind must be "direct", "portal" or "public"');
+  const isPublic = entryPath.kind === 'public';
+  if (isPublic) {
+    // A public entry has no sign-in: only the app address is needed.
+    if (!entryPath.appUrl) problems.push('entryPath.appUrl is required for a public entry');
+  } else {
+    if (!entryPath.signInUrl) problems.push('entryPath.signInUrl is required');
+    const sel = entryPath.selectors ?? {};
+    for (const k of ['username', 'password', 'submit', 'signedIn']) if (!sel[k]) problems.push(`entryPath.selectors.${k} is required`);
+  }
   if (entryPath.kind === 'portal') {
     if (!entryPath.portalName) problems.push('entryPath.portalName is required for a portal');
     if (!entryPath.appTile) problems.push('entryPath.appTile (the selector that opens the app from the portal) is required for a portal');
     if (!entryPath.appUrl) problems.push('entryPath.appUrl (where the app opens) is required for a portal');
   }
   const normal = (accounts ?? []).filter((a) => (a.role ?? 'normal') === 'normal');
-  if (normal.length < 2) problems.push(`at least two normal-user test accounts are required (found ${normal.length})`);
+  if (!isPublic && normal.length < 2) problems.push(`at least two normal-user test accounts are required (found ${normal.length})`);
   for (const a of accounts ?? []) {
     if (!a.name || !a.usernameSecret || !a.passwordSecret) problems.push(`account "${a.name ?? '?'}" needs name, usernameSecret and passwordSecret`);
     if (a.realPerson) problems.push(`account "${a.name}" is marked as a real person's account; only dedicated test accounts may be used`);
@@ -90,6 +96,16 @@ const outcome = (ok, step, detail, kind = ok ? null : 'app') => ({ ok, step, det
  * Password fields are never captured: screenshots taken later mask them (maskSelectors).
  */
 export async function signIn(page, entryPath, account, secrets, { timeoutMs = 30_000 } = {}) {
+  if (entryPath.kind === 'public') {
+    // No sign-in: open the app's public entry page as an anonymous visitor.
+    try {
+      await page.goto(entryPath.appUrl, { timeout: timeoutMs });
+      if (entryPath.selectors?.appReady) await page.waitForSelector(entryPath.selectors.appReady, { timeout: timeoutMs });
+    } catch (e) {
+      return outcome(false, 'public entry', `the public entry page did not open: ${shortError(e)}`);
+    }
+    return outcome(true, 'public entry', 'no sign-in required');
+  }
   const sel = entryPath.selectors;
   const user = secrets[account.usernameSecret];
   const pass = secrets[account.passwordSecret];

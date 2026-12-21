@@ -132,18 +132,35 @@ step.
 
 ## Rate limiting
 
-- **Default**: 60 requests/minute per token, with a 10-request burst budget.
-- **Storage**: in-process; multi-instance deployments need a shared bucket
-  (out of scope for v1; spec 028 ships single-instance).
+Two stages, each a token bucket:
+
+| Stage | Runs | Keyed by | Default | Env |
+|---|---|---|---|---|
+| Pre-auth | before auth | client IP | 600/min, burst 60 | `MCP_PREAUTH_RATE_LIMIT_PER_MINUTE` |
+| Per-token | after auth | token id (client IP if none) | 60/min, burst 10 | `MCP_RATE_LIMIT_PER_MINUTE` |
+
+- **Order matters**: the per-token stage must run after `authMiddleware`.
+  Before auth, `mcpScope` is unset, and every token falls back to one shared
+  IP bucket.
+- **Client IP**: `trust proxy` is `1` by default (one App Runner hop), so
+  `req.ip` comes from `X-Forwarded-For`. Override with `MCP_TRUST_PROXY`
+  (a hop count, `true`/`false`, or an Express trust string). The audit
+  `clientip` column uses the same value.
+- **No standalone SSE stream**: `GET /mcp` answers `405`. The endpoint is
+  stateless, so the stream could never carry a message, and App Runner cut
+  it after about 120 s. Each cut made every client reconnect in a burst.
+- **Storage**: in-process, per instance. A multi-instance deployment limits
+  each instance separately. A shared store is a follow-up.
 - **Behavior on throttle**: 429 + `Retry-After: <seconds>` header. The kit's
   `mcp-client.ts` honors `Retry-After` and retries exactly once.
-- **Audit**: every throttled request writes an `mcprequestaudit` row with
-  `outcome = 'throttled'`.
+- **Audit**: known gap. Both limiters run before `auditFinishMiddleware`
+  registers its `finish` handler, so throttled requests currently write no
+  `mcprequestaudit` row.
 
 ### Asking for a higher tier
 
 v1 has no self-service tier upgrade. If your normal kit usage trips the
-60/min cap repeatedly (visible via `mcprequestaudit` rows over a day), ask
+60/min per-token cap repeatedly (visible as 429s in the client's MCP log), ask
 an admin to bump `MCP_RATE_LIMIT_PER_MINUTE` for your service in the App
 Runner console. Future spec work may add per-project rate-limit profiles.
 

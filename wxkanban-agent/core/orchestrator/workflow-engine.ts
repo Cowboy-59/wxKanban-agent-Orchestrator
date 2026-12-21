@@ -541,9 +541,18 @@ export class WorkflowEngine {
 			specsRoot: options['specs-root'] as string | undefined,
 			legacyFile: options['legacy-file'] as string | undefined,
 			// Feedback eb1ffa02 (triage 2026-12-03 #26): `--files a.ts,b.ts` audits only those files.
-			files: typeof options['files'] === 'string'
-				? options['files'].split(',').map((file) => file.trim()).filter((file) => file !== '')
-				: undefined,
+			// Feedback 58db7862 / a731d128 (triage 2026-12-12 N3): positional paths mean the same as
+			// `--files`; before this they were dropped and the whole tree was scanned.
+			files: (() => {
+				const named = typeof options['files'] === 'string'
+					? options['files'].split(',').map((file) => file.trim()).filter((file) => file !== '')
+					: [];
+				const positional = Array.isArray(options['_'])
+					? (options['_'] as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+					: [];
+				const all = [...named, ...positional];
+				return all.length > 0 ? all : undefined;
+			})(),
 		});
 		console.log(handlerResult.output);
 		const success = handlerResult.exitCode === 0;

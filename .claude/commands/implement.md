@@ -98,7 +98,7 @@ before, and say so in one line.
     task, in the main session for a `heavy` one
   - Task subagents run one at a time. With `--cap=<n>` above 1, up to n tasks marked `[P]` that
     share no file may run in parallel; every other task runs in order
-  - After each subagent returns, the main session checks its work: run `wxkanban-agent auditfences`
+  - After each subagent returns, the main session checks its work: run `wxkanban-agent auditfences --files <paths>`
     on the files it touched and run the tests the task names
   - **Escalate after two failed test cycles**: move the task up one tier and run it again with
     `node --input-type=module -e "import { escalateTask } from './_wxAI/routing/tiers.mjs'; console.log(JSON.stringify(escalateTask({ root: '.', taskid: '<Tnnn>', command: 'implement', tier: '<class>', failedTestCycles: 2 })))"`,
@@ -167,6 +167,9 @@ separate, explicit user action).
 - [ ] Invoke the test-plan command with the scope as its parameter:
   `/wxCreateTestPlan SCOPE-<n>` (requirement-driven — it derives items from the scope's spec `FR-###`,
   runs the deterministic inventory + **database schema analysis**, and files the plan into wxKanban).
+  Load the methodology from the kit, not the server: read `_wxAI/skills/wxCreateTestPlan/SKILL.md` and
+  follow it (the hosted `wxcreatetestplan` prompt is only a pointer to that skill). Every helper brief
+  for this phase says the same.
 - [ ] Respect that command's own gates — it **stops at its Phase-2A coverage summary for approval**
   before writing item bodies; do not auto-approve volume on the user's behalf.
 - [ ] Surface the coverage summary + schema-analysis referential-integrity score after the review

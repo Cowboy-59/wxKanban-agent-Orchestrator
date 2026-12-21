@@ -202,3 +202,44 @@ export function buildPlanFromScope(input: {
   lines.push('## Dependencies', '', dependsOn ?? '_The scope has no **Depends On** line._', '');
   return lines.join('\n');
 }
+
+/** The scope's own number: its `**Scope Number**:` field, else the `# SCOPE-NNN` / `# Scope NNN` title. */
+export function scopeNumberOf(content: string): string | undefined {
+  const body = stripScopeSyncMarker(content);
+  return (
+    body.match(/^\*\*Scope Number\*\*:\s*(\d+)/m)?.[1] ??
+    body.match(/^#\s+scope[-\s]+(\d+)/im)?.[1]
+  );
+}
+
+/**
+ * Add `SPEC-<specNumber>` to the scope's `**Implemented By**:` header line, creating the line
+ * (after the last `**Key**:` header field) when the scope has none. Idempotent: a spec already
+ * listed leaves the content byte-identical. SCOPE-NNN and SPEC-NNN are different numbers, so the
+ * line always names the SPEC folder, never the scope's own number.
+ */
+export function addImplementedBy(content: string, specNumber: string, specDir: string): string {
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const lines = content.split(/\r?\n/);
+  const entry = `SPEC-${specNumber} (\`specs/${specDir}/\`)`;
+  const firstSection = lines.findIndex((l) => /^##\s/.test(l));
+  const headerEnd = firstSection === -1 ? lines.length : firstSection;
+  const existing = lines.slice(0, headerEnd).findIndex((l) => /^\*\*Implemented By\*\*:/.test(l));
+  if (existing !== -1) {
+    if (new RegExp(`\\bSPEC-${specNumber}(?!\\d)`).test(lines[existing])) return content;
+    lines[existing] = `${lines[existing].replace(/\s+$/, '')}, ${entry}`;
+    return lines.join(eol);
+  }
+  const h1 = lines.findIndex((l, i) => i < headerEnd && /^#\s+\S/.test(l));
+  if (h1 === -1) return content;
+  let at = h1;
+  let i = h1 + 1;
+  while (i < headerEnd && lines[i].trim() === '') i += 1;
+  while (i < headerEnd && /^\*\*[^*]+\*\*:/.test(lines[i])) {
+    at = i;
+    i += 1;
+  }
+  if (at === h1) lines.splice(at + 1, 0, '', `**Implemented By**: ${entry}`);
+  else lines.splice(at + 1, 0, `**Implemented By**: ${entry}`);
+  return lines.join(eol);
+}

@@ -223,6 +223,11 @@ automation) is done by the configured agent command, which reports each result b
 }
 ```
 
+`entryPath.kind` is `"direct"`, `"portal"` or `"public"`. A `"public"` entry (an app with no sign-in) needs only
+`entryPath.appUrl` (optional `selectors.appReady`); `signInUrl`, the other selectors and the two normal-user
+accounts are not required, and the run opens the app as an anonymous visitor. The admin-page permission check
+still runs. `"direct"` and `"portal"` are unchanged.
+
 - **Secrets** are never in this file. Each `*Secret` names an environment variable the UAT server's
   secret store provides to the scheduled run. Missing secrets are a setup problem, named but never
   printed.

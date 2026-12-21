@@ -6,10 +6,12 @@ import * as fs from 'fs-extra';
 import * as path from 'path';
 import { readFileSync } from 'fs';
 import {
+	addImplementedBy,
 	buildPlanFromScope,
 	extractCoreDesignValue,
 	findScopeSection,
 	numberTasks,
+	scopeNumberOf,
 	splitScopeSections,
 	type ScopeSection,
 } from '@wxkanban/preflight';
@@ -596,6 +598,26 @@ function generateChecklistMarkdown(args: CreateSpecsArgs): string {
 `;
 }
 
+// Triage db914315: the scope document gains an `Implemented By` back-reference to the new SPEC
+// folder. Looks for specs/Project-Scope/<scope number>-*.md (a file, not the same-named folder);
+// no file, no scope number, or nothing to change is a quiet no-op. Returns the path it rewrote.
+export async function linkScopeToSpec(args: CreateSpecsArgs, dirName: string, specsRoot = 'specs'): Promise<string | undefined> {
+	const scopeNumber = scopeNumberOf(args.scopeContent);
+	if (!scopeNumber) return undefined;
+	const scopeDir = path.join(specsRoot, 'Project-Scope');
+	if (!(await fs.pathExists(scopeDir))) return undefined;
+	const names = (await fs.readdir(scopeDir))
+		.filter((n) => n.endsWith('.md') && new RegExp(`^${scopeNumber}(?!\\d)`).test(n))
+		.sort();
+	if (names.length === 0) return undefined;
+	const scopePath = path.join(scopeDir, names[0]);
+	const before = await fs.readFile(scopePath, 'utf8');
+	const after = addImplementedBy(before, args.specNumber, dirName);
+	if (after === before) return undefined;
+	await fs.writeFile(scopePath, after);
+	return scopePath;
+}
+
 // --- Main Entry Point ---
 
 export async function handleCreateSpecs(args: CreateSpecsArgs): Promise<{ result: Record<string, unknown>; audit: AuditRecord }> {
@@ -629,6 +651,9 @@ export async function handleCreateSpecs(args: CreateSpecsArgs): Promise<{ result
 	await fs.writeFile(specPath, generateSpecMarkdown(args));
 	filesCreated.push(specPath);
 	console.log(`  ✅ spec.md — "Spec ${args.specNumber}: ${args.featureName}"`);
+
+	const linkedScope = await linkScopeToSpec(args, dirName);
+	if (linkedScope) console.log(`  ✅ ${linkedScope} — Implemented By SPEC-${args.specNumber}`);
 
 	const planPath = path.join(specDir, 'plan.md');
 	await fs.writeFile(planPath, generatePlanMarkdown(args));

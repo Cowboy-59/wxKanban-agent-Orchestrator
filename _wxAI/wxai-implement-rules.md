@@ -31,7 +31,7 @@
 ### Step 5: Execute Changes (One File at a Time)
 - Use `replace_in_file` for targeted edits
 - Use `create_file` for new files
-- **Wait for user confirmation after each file modification**
+- Triage 2026-12-12 N6 (f3e1be08): approve the plan once (Step 3); do not stop after each file. Task helpers run unattended, as in `_wxAI/commands/implement.md`.
 
 ### Step 6: Test & Verify
 - Run validation commands
@@ -39,9 +39,8 @@
 - Test implementation (ask user: critical-path or thorough testing)
 
 ### Step 7: Push to Database
-- Run `node push-lifecycle.mjs` or `wxai lifecycle`
-- Ensure `projectdocuments` table reflects latest state
-- **This step is mandatory before completion**
+- Do not push from a helper. `implement.md` states what the main session pushes and when; follow it.
+- Lifecycle state is written by the orchestrator, not by this rules file.
 
 ### Step 8: Final Completion
 - Use `attempt_completion` with summary of all changes

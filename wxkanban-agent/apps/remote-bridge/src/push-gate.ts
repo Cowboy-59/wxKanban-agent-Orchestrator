@@ -2,8 +2,10 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import type { Query, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { loadAgentSdk } from "./sdk-loader";
+import { buildChildEnv } from "./child-env"; // [SCOPE 165 / T021] DQ-15
 
 // [SCOPE 102 / T008] BEGIN — review-gated push helpers
+// [SCOPE 165 / T021] MODIFIED-BY — DQ-15: review session runs as WXAI_REMOTE=1
 // The bridged session is never allowed to `git push` (disallowedTools). Instead the
 // operator triggers a push explicitly (the PUSH control word), the bridge runs a strict,
 // read-only pre-push review, and only on a clean review + an explicit CONFIRMED does the
@@ -56,6 +58,8 @@ export async function runReview(cwd: string, model?: string): Promise<ReviewVerd
     prompt,
     options: {
       cwd,
+      // DQ-15: never claim the Session Inbox or take a room instruction (SPEC-165 FR-005).
+      env: buildChildEnv({ WXAI_UNATTENDED: "1", WXAI_REMOTE: "1" }).env,
       model,
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,

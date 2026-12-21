@@ -38,7 +38,7 @@ if (existsSync(dist)) {
     process.exit(4);
   }
   const r = spawnSync(process.execPath, [tsx, src, ...process.argv.slice(2)], {
-    stdio: 'inherit',
+    stdio: 'inherit', windowsHide: true,
     cwd: projectRoot,
     env: process.env,
   });

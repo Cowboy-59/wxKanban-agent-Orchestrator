@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { z } from "zod";
 import { redactSecrets } from "./redact";
 import { ensureHandoffGitignore } from "../../../core/handoff-gitignore";
@@ -49,6 +49,7 @@ export function heartbeatSessionState(repoRoot: string): "idle" | "working" | un
 // [SCOPE 165 / T006] END
 
 // [SCOPE 165 / T009] BEGIN — The Session Inbox: one masked, schema-checked instruction file per `session <text>` (FR-004)
+// [SCOPE 165 / T009] MODIFIED-BY — review fix: same-ms writes keep Inbox write order
 export const SESSION_INBOX_REL = join(".wxai", "session-inbox");
 /** The Inbox Claim: the id of the one session that takes instructions (FR-005). */
 export const SESSION_CLAIM_REL = join(SESSION_INBOX_REL, "claim");
@@ -99,6 +100,21 @@ export function instructionFileName(created: Date, id: string): string {
   return `${String(created.getTime()).padStart(13, "0")}-${id}.json`;
 }
 
+/** The last file-name time this process wrote; see nameTimeFor. */
+let lastNameMs = 0;
+
+/**
+ * The file-name time for a write at `now`. Two writes in the same millisecond would otherwise sort
+ * by their random ids, so a write at or just behind the last one takes the next millisecond and the
+ * Inbox stays in write order. A time more than a second behind (a caller's own clock) is kept as is.
+ */
+function nameTimeFor(now: Date): number {
+  const t = now.getTime();
+  const nameMs = t <= lastNameMs && lastNameMs - t < 1000 ? lastNameMs + 1 : t;
+  lastNameMs = nameMs;
+  return nameMs;
+}
+
 /**
  * Writes one instruction file atomically (temp file, then rename) and returns what was written.
  * The text and the sender's name are masked; the text is capped at 4,000 characters.
@@ -115,7 +131,7 @@ export function writeInstruction(repoRoot: string, input: InstructionInput, now:
   });
   const dir = sessionInboxDir(repoRoot);
   mkdirSync(dir, { recursive: true });
-  const name = instructionFileName(now, instruction.id);
+  const name = instructionFileName(new Date(nameTimeFor(now)), instruction.id);
   const tmp = join(dir, `.${name}.${process.pid}.tmp`);
   try {
     writeFileSync(tmp, `${JSON.stringify(instruction, null, 2)}\n`, { encoding: "utf-8", flag: "wx", mode: 0o600 });
@@ -166,6 +182,7 @@ export function readInstruction(path: string): SessionInstruction | null {
 // [SCOPE 165 / T009] END
 
 // [SCOPE 165 / T014] BEGIN — Hold and expire: is a session open to take it, and the 4-hour sweep (FR-009)
+// [SCOPE 165 / T039] MODIFIED-BY — an expired file is set aside, not deleted, until its expiry line is posted; settleExpired added (DQ-36)
 export const HOLD_MS = 4 * 60 * 60 * 1000;
 
 export const NO_SESSION_LINE = "No session open — held until one opens (4h)";
@@ -212,15 +229,21 @@ export function sessionOpen(repoRoot: string, pidAlive: (pid: number) => boolean
 }
 
 export interface SweepHandlers {
-  /** An instruction older than 4 hours, already deleted. */
+  /** An instruction older than 4 hours, already out of the Inbox (set aside until its expiry line is posted, T039). */
   onExpired: (instruction: SessionInstruction) => void;
   /** A file that did not parse, already deleted unrun. */
   onMalformed: (name: string) => void;
 }
 
+/** An expired instruction waiting for its expiry line; the Inbox listing and the hooks skip a dot name. */
+const EXPIRED_PREFIX = ".expired-";
+
 /**
- * Deletes every instruction older than 4 hours and every malformed one. Each expired instruction
- * is reported once, after its file is gone, so a second sweep can never report it again.
+ * Takes every instruction older than 4 hours out of the Inbox and deletes every malformed one. An
+ * expired file is renamed (atomic, so a session that takes it at this moment wins and nothing is
+ * reported) to `.expired-<name>` and stays until its expiry line is posted (`settleExpired`, T039).
+ * Each expired instruction is reported once, after it left the Inbox, so a second sweep can never
+ * report it again.
  */
 export function sweepInbox(repoRoot: string, now: Date, handlers: SweepHandlers): void {
   for (const f of listInstructions(repoRoot)) {
@@ -228,7 +251,8 @@ export function sweepInbox(repoRoot: string, now: Date, handlers: SweepHandlers)
     const expired = now.getTime() - f.createdMs > HOLD_MS;
     if (instruction && !expired) continue;
     try {
-      unlinkSync(f.path);
+      if (instruction) renameSync(f.path, join(sessionInboxDir(repoRoot), `${EXPIRED_PREFIX}${f.name}`));
+      else unlinkSync(f.path);
     } catch {
       continue; // taken by a session at this moment, or already gone: nothing to report
     }
@@ -241,9 +265,55 @@ export function sweepInbox(repoRoot: string, now: Date, handlers: SweepHandlers)
 export function expiryLine(instruction: SessionInstruction): string {
   return `Expired — no session took ${instruction.senderName}'s instruction within 4h, so it was deleted: "${headOf(instruction.text)}"`;
 }
+
+export interface SettleExpiredHandlers {
+  /** Posts the expiry line; false (or a throw) keeps the file for the next sweep. */
+  onExpired: (instruction: SessionInstruction) => SettleResult | Promise<SettleResult>;
+  /** The expiry line's posts failed for an hour: logged and audited by the caller, then the file is deleted. */
+  onGaveUp?: (instruction: SessionInstruction, name: string) => void | Promise<void>;
+  onMalformed: (name: string) => void;
+}
+
+/**
+ * Posts the expiry line for each instruction `sweepInbox` set aside and deletes its file only after
+ * the post succeeded (DQ-36, T039): the same keep-until-posted rule as `drainOutbox`.
+ */
+export async function settleExpired(repoRoot: string, handlers: SettleExpiredHandlers, opts: DrainOptions = {}): Promise<void> {
+  const dir = sessionInboxDir(repoRoot);
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.startsWith(EXPIRED_PREFIX) && n.endsWith(".json")).sort();
+  } catch {
+    return;
+  }
+  const failures = opts.failures ?? defaultFailures;
+  pruneFailures(failures, dir, names);
+  for (const name of names) {
+    const path = join(dir, name);
+    const instruction = readInstruction(path);
+    if (!instruction) {
+      try {
+        unlinkSync(path);
+      } catch {
+        continue;
+      }
+      handlers.onMalformed(name);
+      continue;
+    }
+    const pending = settleOne(
+      path,
+      () => handlers.onExpired(instruction),
+      () => handlers.onGaveUp?.(instruction, name),
+      failures,
+      opts.now ?? Date.now,
+    );
+    if (pending) await pending;
+  }
+}
 // [SCOPE 165 / T014] END
 
 // [SCOPE 165 / T013] BEGIN — The Session Outbox: delivery receipts and replies from the hooks (FR-008, FR-011)
+// [SCOPE 165 / T039] MODIFIED-BY — drainOutbox deletes a file only after its room post succeeded; one-hour give-up (DQ-36)
 export const SESSION_OUTBOX_REL = join(".wxai", "session-outbox");
 export const REPLY_MAX = 2000;
 export const HEAD_MAX = 60;
@@ -294,13 +364,115 @@ export function formatReply(rec: Extract<OutboxRecord, { kind: "reply" }>): stri
   return rec.pushRefused ? `${tag}\n${body}\n${PUSH_NEEDS_LINE}` : `${tag}\n${body}`;
 }
 
+/** How long posts may keep failing before the file is given up (DQ-36, T039). */
+export const POST_GIVE_UP_MS = 60 * 60 * 1000;
+
+/**
+ * What a handler answers: exactly `false` (or a throw / rejection) = the post failed, keep the file;
+ * anything else, `undefined` included, = done. Loose on purpose, so a handler that only collects
+ * (`(r) => list.push(r)`) still reads as a success.
+ */
+export type SettleResult = unknown;
+
 export interface DrainHandlers {
-  onRecord: (rec: OutboxRecord) => void;
+  /** Posts the record; returns false (or throws / rejects) when the post failed. The file is kept until it does not. */
+  onRecord: (rec: OutboxRecord) => SettleResult | Promise<SettleResult>;
   onMalformed: (name: string) => void;
+  /** The record's posts failed for an hour: log and audit it here; the file is deleted right after. */
+  onGaveUp?: (rec: OutboxRecord, name: string) => void | Promise<void>;
 }
 
-/** Reads every outbox file oldest first, deletes it, then hands it on: each runs at most once. */
-export function drainOutbox(repoRoot: string, handlers: DrainHandlers): void {
+export interface DrainOptions {
+  /** The clock, in epoch ms; injected by tests. */
+  now?: () => number;
+  /** When each file's posts first failed, by path. A caller that keeps one map keeps the clock across polls. */
+  failures?: Map<string, number>;
+}
+
+/**
+ * The give-up clock runs from a file's FIRST FAILED POST in this process, not from the file's
+ * mtime: an agent that was down for two hours must still try a file once before it is given up. A
+ * restart of the agent forgets the clock, so a file can be retried for more than one hour in total,
+ * never less. A success removes the file, and its clock with it.
+ */
+const defaultFailures = new Map<string, number>();
+
+function pruneFailures(failures: Map<string, number>, dir: string, names: string[]): void {
+  const live = new Set(names.map((n) => join(dir, n)));
+  for (const key of failures.keys()) if (dirname(key) === dir && !live.has(key)) failures.delete(key);
+}
+
+function isThenable<T>(v: T | Promise<T>): v is Promise<T> {
+  return typeof v === "object" && v !== null && typeof (v as { then?: unknown }).then === "function";
+}
+
+function removeFile(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    /* gone already, or locked: a post that succeeded may then post again once (accepted, DQ-36) */
+  }
+}
+
+/**
+ * One file: run `attempt` (the room post). Success deletes the file; a failure keeps it and starts
+ * the one-hour clock; a failure after the clock ran out runs `gaveUp` (log + audit) and deletes the
+ * file. Returns a promise only when a handler did, so a synchronous handler completes synchronously.
+ */
+function settleOne(
+  path: string,
+  attempt: () => SettleResult | Promise<SettleResult>,
+  gaveUp: () => void | Promise<void>,
+  failures: Map<string, number>,
+  now: () => number,
+): void | Promise<void> {
+  const failed = (): void | Promise<void> => {
+    const t = now();
+    const first = failures.get(path);
+    if (first === undefined) {
+      failures.set(path, t);
+      return;
+    }
+    if (t - first < POST_GIVE_UP_MS) return;
+    failures.delete(path);
+    let g: void | Promise<void>;
+    try {
+      g = gaveUp();
+    } catch {
+      g = undefined; // the give-up record is best-effort; the file still goes
+    }
+    if (isThenable(g)) return g.then(() => removeFile(path), () => removeFile(path));
+    removeFile(path);
+  };
+  const succeeded = (): void => {
+    failures.delete(path);
+    removeFile(path);
+  };
+  let r: SettleResult | Promise<SettleResult>;
+  try {
+    r = attempt();
+  } catch {
+    return failed();
+  }
+  if (isThenable(r)) {
+    return r.then(
+      (v) => (v === false ? failed() : succeeded()),
+      () => failed(),
+    );
+  }
+  if (r === false) return failed();
+  succeeded();
+}
+
+/**
+ * Reads every outbox file oldest first and hands each to `onRecord`. A file is deleted only after
+ * its post succeeded (DQ-36, T039): a failed post leaves it for the next poll, and a file whose
+ * posts failed for an hour is given up (`onGaveUp`) and deleted. Malformed files are deleted unrun,
+ * as before. Files are tried independently, so one the room rejects never holds up the rest.
+ * Callers must not run two drains of one folder at once (SessionLine guards with a flag).
+ * With synchronous handlers the whole drain completes before the call returns.
+ */
+export async function drainOutbox(repoRoot: string, handlers: DrainHandlers, opts: DrainOptions = {}): Promise<void> {
   const dir = join(repoRoot, SESSION_OUTBOX_REL);
   let names: string[];
   try {
@@ -308,24 +480,34 @@ export function drainOutbox(repoRoot: string, handlers: DrainHandlers): void {
   } catch {
     return;
   }
+  const failures = opts.failures ?? defaultFailures;
+  pruneFailures(failures, dir, names);
   for (const name of names) {
     const path = join(dir, name);
     let raw: string;
     try {
       raw = readFileSync(path, "utf-8");
-      unlinkSync(path);
     } catch {
       continue;
     }
-    let parsed: ReturnType<typeof outboxSchema.safeParse>;
+    let parsed: ReturnType<typeof outboxSchema.safeParse> | null = null;
     try {
       parsed = outboxSchema.safeParse(JSON.parse(raw));
     } catch {
+      parsed = null;
+    }
+    if (!parsed || !parsed.success) {
+      try {
+        unlinkSync(path);
+      } catch {
+        continue; // already gone: another drain reported it
+      }
       handlers.onMalformed(name);
       continue;
     }
-    if (parsed.success) handlers.onRecord(parsed.data);
-    else handlers.onMalformed(name);
+    const rec = parsed.data;
+    const pending = settleOne(path, () => handlers.onRecord(rec), () => handlers.onGaveUp?.(rec, name), failures, opts.now ?? Date.now);
+    if (pending) await pending;
   }
 }
 

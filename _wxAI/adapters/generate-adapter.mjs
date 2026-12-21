@@ -49,7 +49,10 @@ const todo = (text) => `${GENERATE_MARKER} — ${text} -->`;
  */
 // [SCOPE 127 / T010] BEGIN — Generate a candidate adapter from stack.md and proceed automatically (FR-006)
 export function adapterSlug(type, tokens) {
+  // Feedback 92892e8a (triage 2026-12-12 N7): the resolver also tokenizes every dimension Choice
+  // phrase, so answer text could name the file. Keep only short, plain-ASCII technology tokens.
   const parts = tokens
+    .filter((t) => /^[a-z0-9][a-z0-9.+#-]{0,19}$/.test(String(t)))
     .map((t) => String(t).replace(/[^a-z0-9]/g, ""))
     .filter(Boolean)
     .slice(0, 4);
@@ -68,11 +71,13 @@ export function scaffoldAdapter({ type, entry, date }) {
     .join("; ");
 
   return [
-    `# Adapter — ${summary} (${type})`,
+    `# Adapter — ${summary}${type === "default" ? "" : ` (${type})`}`,
     "",
     `**Stack:** ${stack}.`,
     "",
-    `**Application type:** ${type}`,
+    // A bare `## Target Stack` heading resolves under the placeholder type "default"; an adapter that
+    // declares no type matches any, so the placeholder is not written (it would exclude it later).
+    ...(type === "default" ? [] : [`**Application type:** ${type}`]),
     `**Matches:** ${entry.tokens.join(" ")}`,
     "**Status:** provisional",
     `**Origin:** generated ${date} from stack.md by generate-adapter.mjs`,

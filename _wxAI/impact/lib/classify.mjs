@@ -100,13 +100,29 @@ function stripComments(src) {
 
 const lineAt = (src, index) => src.slice(0, index).split('\n').length;
 
+// Triage 19b15024: lowercase CSS text such as "truncate text-xs" is a Tailwind class, not SQL.
+// Blank (length and newlines kept) class/className attribute values and quoted strings made only
+// of utility tokens, so no SQL keyword rule can see them. Real SQL strings keep their words.
+const UTILITY_BARE = new Set(['truncate', 'flex', 'block', 'inline', 'hidden', 'grid', 'relative', 'absolute', 'fixed', 'sticky', 'static', 'uppercase', 'lowercase', 'capitalize', 'italic', 'underline', 'border', 'rounded', 'shadow', 'transition', 'grow', 'shrink', 'container', 'contents']);
+const blankOut = (m) => m.replace(/[^\n]/g, ' ');
+function blankUtilityClasses(text) {
+  return text
+    .replace(/\b(?:class|className)\s*=\s*(?:"[^"]*"|'[^']*'|\{\s*`[^`]*`\s*\})/g, blankOut)
+    .replace(/(["'\x60])([^"'\x60\n;]{3,200})\1/g, (whole, _q, body) => {
+      const tokens = body.trim().split(/\s+/);
+      if (tokens.length < 2 || !tokens.every((t) => /^[a-z!][\w:/[\]().%#!-]*$/.test(t))) return whole;
+      const utility = tokens.some((t) => /[-:/[]/.test(t)) || tokens.every((t) => UTILITY_BARE.has(t));
+      return utility ? blankOut(whole) : whole;
+    });
+}
+
 /**
  * Statements that can lose data, found in one text: SQL (migrations, or SQL in
  * code strings) and the usual ORM mass operations. Each finding:
  * { kind, table, column?, line, text }.
  */
 export function dataLossIn(src) {
-  const text = stripComments(src);
+  const text = blankUtilityClasses(stripComments(src));
   const out = [];
   const add = (kind, index, detail) => {
     const snippet = text.slice(index, index + 160).split(/;|\n\s*\n/)[0].replace(/\s+/g, ' ').trim().slice(0, 120);
