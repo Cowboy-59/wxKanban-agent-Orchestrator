@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // [SCOPE 058 / T018] BEGIN — git-hook helper for the scope check-out/check-in trap.
 // [SCOPE 058 / T019] MODIFIED-BY — post-merge release half (parseScopeFromMergeSubject + merge path).
+// [SCOPE 058 / T030] MODIFIED-BY — git() spawns with windowsHide (kit release gate: no visible console on Windows).
 // Invoked by the thin .husky/post-checkout and post-merge hooks. Keeps the DB claim
 // in sync when a scope/NNN-* branch is created/switched (claim) or merged (release),
 // no matter whether the branch op came from wxAIGit or raw git. Best-effort and
@@ -38,7 +39,7 @@ export function checkoutWarning(result, spec) {
 }
 
 function git(args, cwd) {
-  return execSync(`git ${args}`, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  return execSync(`git ${args}`, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
 }
 
 function readEnvVar(root, key) {
