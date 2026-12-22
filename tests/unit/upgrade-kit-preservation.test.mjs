@@ -522,6 +522,33 @@ describe('snapshot', () => {
   });
 });
 
+// A dist/cli.cjs already on disk is not the compiled bundle this upgrade ships: the
+// raw source must stay unless the upgrade itself places dist/cli.cjs.
+describe('dist cutover only on the bundle the upgrade ships', () => {
+  it('keeps the raw source when only an old dist/cli.cjs is on disk', async () => {
+    const consumer = path.join(tmp, 'consumer');
+    buildUpgradeableConsumer(consumer);
+    write(path.join(consumer, 'wxkanban-agent/core/thing.ts'), 'source\n');
+    write(path.join(consumer, 'wxkanban-agent/dist/cli.cjs'), 'old build\n');
+
+    const m = await loadKit(consumer);
+
+    expect(m.cleanupStaleAfterExtract({ dryRun: true, willWrite: [] })).not.toContain('wxkanban-agent/core');
+    expect(m.cleanupStaleAfterExtract({ willWrite: ['wxkanban-agent/package.json'] })).not.toContain('wxkanban-agent/core');
+    expect(fs.existsSync(path.join(consumer, 'wxkanban-agent/core/thing.ts'))).toBe(true);
+  });
+
+  it('still prunes the raw source when the upgrade places dist/cli.cjs', async () => {
+    const consumer = path.join(tmp, 'consumer');
+    buildUpgradeableConsumer(consumer);
+    write(path.join(consumer, 'wxkanban-agent/core/thing.ts'), 'source\n');
+
+    const m = await loadKit(consumer);
+
+    expect(m.cleanupStaleAfterExtract({ dryRun: true, willWrite: ['wxkanban-agent/dist/cli.cjs'] })).toContain('wxkanban-agent/core');
+  });
+});
+
 // [SPEC 121 / T024] FR-018 — consumers of the two leaked kits lose the copy on upgrade.
 describe('leaked worktree cleanup', () => {
   const LEAK = '.claude/worktrees/agent-a9cfb3d5618e14d47';

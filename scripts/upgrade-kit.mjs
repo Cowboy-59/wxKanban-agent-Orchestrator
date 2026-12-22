@@ -248,7 +248,11 @@ function cleanupStaleAfterExtract({ dryRun = false, willWrite = [] } = {}) {
   const existsAfter = (rel) => incoming.has(rel) || fs.existsSync(path.join(root, rel));
 
   // Until distribution flips to dist-only this stays a no-op, so it's safe to ship now.
-  const distPresent = existsAfter('wxkanban-agent/dist/cli.cjs');
+  // The raw source goes ONLY when this upgrade itself places the compiled bundle. A
+  // dist/cli.cjs that is merely on disk may be an old build, or one the consumer built
+  // locally (dist/ is gitignored): pruning the source on its strength left projects with
+  // no source and a stale bundle, so the agent and the remote bridge could not start.
+  const distPresent = incoming.has('wxkanban-agent/dist/cli.cjs');
   const sourceTrees = distPresent
     ? [
         'wxkanban-agent/core',
