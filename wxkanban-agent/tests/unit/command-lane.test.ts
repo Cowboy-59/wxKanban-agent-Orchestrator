@@ -197,7 +197,7 @@ describe("FR-095 the agent-command writer", () => {
     const r = runAgentCommand(["verbose"], { repoRoot: root });
     expect(r).toEqual({ code: AGENT_COMMAND_EXIT.notRunning, lines: [NOT_RUNNING_LINE] });
     expect(NOT_RUNNING_LINE).toBe(
-      "The Project Agent is not running. Start it from the Dev Cockpit (Project Agent), or run `npm run project-agent` in wxkanban-agent/.",
+      "The Project Agent is not running. Start it with `npm run project-agent` in wxkanban-agent/ (the wxKanban IDE and the Dev Cockpit extension start it for you).",
     );
     expect(files()).toEqual([]);
     // A lock whose pid is gone is not a running agent either.

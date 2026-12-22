@@ -213,7 +213,7 @@ export interface PreflightDeps {
   pidAlive?: (pid: number) => boolean;
 }
 
-const START_FIX = "start it from the Dev Cockpit (Project Agent), or run `npm run project-agent` in wxkanban-agent/";
+const START_FIX = "start it with `npm run project-agent` in wxkanban-agent/ (the wxKanban IDE and the Dev Cockpit extension start it for you)";
 
 export const BLOCKED_LINES: Record<BlockedCause, string> = {
   no_token:

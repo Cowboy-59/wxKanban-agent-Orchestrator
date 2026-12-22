@@ -38,7 +38,7 @@ one command: its usage, any other spellings (`also:`), and what it does.
 4. **Report the writer's output back to the operator verbatim.** For every command but
    `status` and `autopilot` it is ONE line, one of:
    - `Sent to the Project Agent: <command>.` — the agent answers in the room.
-   - `The Project Agent is not running. Start it from the Dev Cockpit (Project Agent), or run `npm run project-agent` in wxkanban-agent/.`
+   - `The Project Agent is not running. Start it with `npm run project-agent` in wxkanban-agent/ (the wxKanban IDE and the Dev Cockpit extension start it for you).`
    - `Not a command. Run with --list for the commands. Nothing was written.`
    - a line saying nothing is waiting for that answer (go, no or skip with no list or question
      waiting) — nothing was written.

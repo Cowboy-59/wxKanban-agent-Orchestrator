@@ -156,7 +156,7 @@ export class CommandLane {
 // MODIFIED-BY: [SCOPE 159 / T024] — go, no and skip with nothing waiting, and autopilot during a run, print one line and write nothing; the autopilot wait lives in agentCommand (FR-097)
 
 export const NOT_RUNNING_LINE =
-  "The Project Agent is not running. Start it from the Dev Cockpit (Project Agent), or run `npm run project-agent` in wxkanban-agent/.";
+  "The Project Agent is not running. Start it with `npm run project-agent` in wxkanban-agent/ (the wxKanban IDE and the Dev Cockpit extension start it for you).";
 
 /** [SCOPE 159 / T024] go, no or skip typed locally while no list or question waits. */
 export const NOTHING_WAITING_LINE =
