@@ -4,6 +4,7 @@ import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-a
 import { loadAgentSdk, type QueryFn } from "./sdk-loader";
 import { buildChildEnv } from "./child-env"; // [SCOPE 102 / T014]
 import { makeWorkerPreToolUseHook, workerBlocks, workerEnv } from "./worker-guard"; // [SCOPE 159 / T007]
+import { workerBoot } from "./worker-boot"; // [SCOPE 159 / T027]
 import type { GateResolver, ParkedGate, PipelineUnit, RunUnitFn, UnitRunResult } from "./autopilot-pipeline";
 import type { WorkerStep } from "./autopilot-children"; // [SCOPE 159 / T026]
 
@@ -15,6 +16,8 @@ import type { WorkerStep } from "./autopilot-children"; // [SCOPE 159 / T026]
 // hung session, so a stuck unit would have blocked the whole run forever instead of parking.
 // MODIFIED-BY: [SCOPE 159 / T026] — optional `step` (T026f): a Worker runs a plan session, then one
 // session per task; the prompt names that one step, and the plan's result lists its spec folders.
+// MODIFIED-BY: [SCOPE 159 / T027] — the session is offered only the tools and skills a worker calls
+// (worker-boot.ts, FR-101); every other option is unchanged.
 //
 // autopilot-pipeline.ts's runPipeline() sequences units and resolves gates; it deliberately does
 // not spawn sessions itself (see its own header comment). This is the `runUnit` the bridge was
@@ -273,6 +276,9 @@ export function createAutopilotUnitRunner(opts: AutopilotUnitRunnerOptions): Run
         },
       },
       disallowedTools: ["Bash(git push:*)", "WebFetch", "WebSearch"],
+      // MODIFIED-BY: [SCOPE 159 / T027] — only the tools and skills a worker calls are offered to it (FR-101): the
+      // lists are sent with every model call. Filters only: settings, rules and hooks load as before.
+      ...workerBoot(),
       // [SCOPE 102 / T014] ANTHROPIC_API_KEY stripped from the child env (FR-013)
       // MODIFIED-BY: [SCOPE 159 / T007] — the worker carries the process mark, a git shim first on PATH, no push credentials, and a PreToolUse hook that denies push, commit, ledger append and reassign (FR-021, FR-022)
       env: workerEnv(buildChildEnv({ WXAI_UNATTENDED: "1", WXAI_REMOTE: "1" }).env, opts.repoRoot),
