@@ -52,6 +52,7 @@ describe("cli-adapter — name mapping table", () => {
     "kit:status",
     // SCOPE-095 Amendment A / T007 — bootstrap command, cross-cutting.
     "kit:configure",
+    "kit:store-token", // [SCOPE 143 / T042]
     "scaffold:frontend",
     "archive:files",
     // SCOPE-123 FR-008 — scope-creating: what they make starts in Design.

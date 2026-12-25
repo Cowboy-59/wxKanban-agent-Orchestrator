@@ -48,6 +48,8 @@ export function summarizeEntitlement(
 }
 
 // [SCOPE 143 / T026] BEGIN — agent-run capture hooks and the forwarder's token in kit:status (FR-018)
+// MODIFIED-BY: [SCOPE 143 / T040] — a refused token with its status and the waiting count (FR-032)
+// MODIFIED-BY: [SCOPE 143 / T042] — names kit:store-token for a missing token; says when the project does not send (FR-029, FR-031)
 export type RoutingHooksState = "current" | "stale" | "missing" | "absent";
 
 export interface RoutingSummary {
@@ -61,6 +63,8 @@ export interface RoutingSummary {
   rejectedCount: number | null;
   /** Records waiting to send (unforwarded, unrejected); null when not checked. Surfaced alongside a missing token (SCOPE 143 / T035, FR-024). */
   waitingCount: number | null;
+  /** 401 or 403 while the server refuses the token in use; null otherwise (SCOPE 143 / T040, FR-032). */
+  refusedStatus: number | null;
   detail: string;
 }
 
@@ -72,7 +76,7 @@ export interface RoutingSummary {
 export function summarizeRouting(projectRoot: string): RoutingSummary {
   const routing = join(projectRoot, "_wxAI", "routing");
   const install = join(routing, "install.mjs");
-  if (!existsSync(install)) return { hooks: "absent", tokenStored: null, heldCount: null, rejectedCount: null, waitingCount: null, detail: "no routing kit in this project" };
+  if (!existsSync(install)) return { hooks: "absent", tokenStored: null, heldCount: null, rejectedCount: null, waitingCount: null, refusedStatus: null, detail: "no routing kit in this project" };
   let hooks: RoutingHooksState = "missing";
   try {
     const r = spawnSync(process.execPath, [install, "--check", "--root", projectRoot], { encoding: "utf-8", windowsHide: true, timeout: 10_000 });
@@ -98,6 +102,8 @@ export function summarizeRouting(projectRoot: string): RoutingSummary {
   // [SCOPE 143 / T035] BEGIN — surface records waiting to send, for the missing-token message (FR-024)
   let waitingCount: number | null = null;
   // [SCOPE 143 / T035] END
+  let refusedStatus: number | null = null; // SCOPE 143 / T040 (FR-032)
+  let sending: "on" | "off" | "unreadable" = "on"; // SCOPE 143 / T042 (FR-029)
   const forwarder = join(routing, "forward.mjs");
   if (existsSync(forwarder)) {
     try {
@@ -106,6 +112,8 @@ export function summarizeRouting(projectRoot: string): RoutingSummary {
       if (parsed && typeof parsed.held === "number") heldCount = parsed.held;
       if (parsed && typeof parsed.rejected === "number") rejectedCount = parsed.rejected;
       if (parsed && typeof parsed.pending === "number") waitingCount = parsed.pending;
+      if (parsed && typeof parsed.refused === "number") refusedStatus = parsed.refused;
+      if (parsed && (parsed.sending === "off" || parsed.sending === "unreadable")) sending = parsed.sending;
     } catch {
       heldCount = null;
       rejectedCount = null;
@@ -113,18 +121,24 @@ export function summarizeRouting(projectRoot: string): RoutingSummary {
     }
   }
   // [SCOPE 143 / T033] END
-  const fix = hooks !== "current" || tokenStored === false ? " — run kit:configure to set them up" : "";
+  const fix = hooks !== "current" ? " — run wxkanban-agent kit:configure to set the hooks up" : "";
   // [SCOPE 143 / T035] BEGIN — a missing token names itself and the waiting count, never silent (FR-024)
   const tokenText =
-    tokenStored === null
-      ? ""
-      : tokenStored
-        ? ", project token stored"
-        : `, no project token on this machine (${waitingCount ?? 0} record(s) waiting to send)`;
+    sending === "off" // SCOPE 143 / T042 (FR-029): sending is switched off, so no token is asked for
+      ? ", not sent for this project"
+      : sending === "unreadable"
+        ? ", not sent: .wxai/project.json is not valid JSON"
+        : tokenStored === null
+          ? ""
+          : tokenStored
+            ? refusedStatus !== null // SCOPE 143 / T040 (FR-032)
+              ? `, the stored project token was refused (HTTP ${refusedStatus}; ${waitingCount ?? 0} record(s) waiting to send) — run wxkanban-agent kit:configure --token-stdin to give a new token, or wxkanban-agent kit:store-token to store the configured one`
+              : ", project token stored"
+            : `, no project token on this machine (${waitingCount ?? 0} record(s) waiting to send) — run wxkanban-agent kit:store-token to store the configured one`; // SCOPE 143 / T042 (FR-031)
   // [SCOPE 143 / T035] END
   const heldText = heldCount ? `, ${heldCount} held (no task/project)` : "";
   const rejectedText = rejectedCount ? `, ${rejectedCount} rejected (needs re-send)` : "";
-  return { hooks, tokenStored, heldCount, rejectedCount, waitingCount, detail: `hooks ${hooks}${tokenText}${heldText}${rejectedText}${fix}` };
+  return { hooks, tokenStored, heldCount, rejectedCount, waitingCount, refusedStatus, detail: `hooks ${hooks}${tokenText}${heldText}${rejectedText}${fix}` };
 }
 // [SCOPE 143 / T026] END
 

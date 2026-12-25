@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // [SCOPE 143 / T026] BEGIN — per-machine store of the project API token used to forward agent runs (FR-018, FR-003)
+// MODIFIED-BY: [SCOPE 143 / T040] — findForRoot also returns when the token was saved
 // The project API token that sends agent runs to wxKanban (SPEC-143 T026, FR-018). Plain Node ESM, no dependencies.
 //
 //   echo <token> | node _wxAI/routing/token-store.mjs --save --project <uuid> [--root <dir>] [--url <agent-runs url>]
@@ -67,11 +68,11 @@ export function saveProjectToken({ projectid, token, root, url = null, file = st
   return { projectid, root: store.projects[projectid].root, url };
 }
 
-/** The entry for a project folder: { projectid, token, url } or null. */
+/** The entry for a project folder: { projectid, token, url, savedat } or null. */
 export function findForRoot(root, file = storeFile()) {
   const store = readStore(file);
   for (const [projectid, e] of Object.entries(store.projects)) {
-    if (e?.root && e?.token && sameRoot(e.root, root)) return { projectid, token: e.token, url: e.url || DEFAULT_AGENTRUNS_URL };
+    if (e?.root && e?.token && sameRoot(e.root, root)) return { projectid, token: e.token, url: e.url || DEFAULT_AGENTRUNS_URL, savedat: e.savedat ?? null };
   }
   return null;
 }
@@ -111,3 +112,20 @@ async function main(argv) {
 
 if (process.argv[1]?.replace(/\\/g, '/').endsWith('_wxAI/routing/token-store.mjs')) main(process.argv.slice(2));
 // [SCOPE 143 / T026] END
+
+// [SCOPE 143 / T042] BEGIN — the project's send switch, set by kit:configure --no-agent-runs / --agent-runs (FR-029)
+/**
+ * 'on', 'off', or 'unreadable'. `kit.agentRuns: false` in .wxai/project.json is off; no file or no value is
+ * on. A file that is there but is not valid JSON may hold a "never send", and a sent record cannot be
+ * called back, so nothing is sent until it can be read again.
+ */
+export function agentRunsSetting(root) {
+  const file = join(root, '.wxai', 'project.json');
+  if (!existsSync(file)) return 'on';
+  try {
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))?.kit?.agentRuns === false ? 'off' : 'on';
+  } catch {
+    return 'unreadable';
+  }
+}
+// [SCOPE 143 / T042] END

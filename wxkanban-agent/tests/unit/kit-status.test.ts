@@ -149,8 +149,44 @@ describe("summarizeRouting — missing-token visibility (T035, FR-024)", () => {
     expect(routing.tokenStored).toBe(false);
     expect(routing.waitingCount).toBe(3);
     expect(routing.detail).toContain(", no project token on this machine (3 record(s) waiting to send)");
+    expect(routing.detail).toContain("wxkanban-agent kit:store-token");
     expect(routing.detail).not.toMatch(/Bearer|ey[A-Za-z0-9_-]{10,}/);
   });
+
+  // [SCOPE 143 / T042] BEGIN — the send switch in kit:status (FR-029)
+  it("says a project that switched sending off does not send, and asks for no token", () => {
+    mkdirSync(join(projectRoot, ".wxai"), { recursive: true });
+    writeFileSync(join(projectRoot, ".wxai", "project.json"), JSON.stringify({ kit: { agentRuns: false } }));
+    const routing = summarizeRouting(projectRoot);
+    expect(routing.detail).toContain("not sent for this project");
+    expect(routing.detail).not.toContain("kit:store-token");
+  });
+
+  it("says a project file that is not valid JSON stops the sending", () => {
+    mkdirSync(join(projectRoot, ".wxai"), { recursive: true });
+    writeFileSync(join(projectRoot, ".wxai", "project.json"), "{ not json");
+    expect(summarizeRouting(projectRoot).detail).toContain("not valid JSON");
+  });
+  // [SCOPE 143 / T042] END
+
+  // [SCOPE 143 / T040] BEGIN — a refused token shows its status, the waiting count and the commands (FR-032)
+  it("reports a refused token with its status and the waiting count, never the token", () => {
+    const token = "wxk_test_0123456789abcdefTAIL";
+    mkdirSync(join(home, ".wxai"), { recursive: true });
+    writeFileSync(
+      join(home, ".wxai", "agentrun-tokens.json"),
+      JSON.stringify({ projects: { "0192f0a8-1111-7000-8000-000000000001": { token, root: projectRoot, url: null, savedat: "2026-01-01T00:00:00.000Z" } } }),
+    );
+    writeFileSync(join(projectRoot, "decisions", "agentrun-refused.jsonl"), JSON.stringify({ status: 401, time: "2026-01-02T00:00:00.000Z", waiting: 3 }) + "\n");
+    const routing = summarizeRouting(projectRoot);
+    expect(routing.tokenStored).toBe(true);
+    expect(routing.refusedStatus).toBe(401);
+    expect(routing.detail).toContain("refused (HTTP 401; 3 record(s) waiting to send)");
+    expect(routing.detail).toContain("kit:configure --token-stdin");
+    expect(routing.detail).toContain("kit:store-token");
+    expect(routing.detail).not.toContain(token.slice(0, 12));
+  });
+  // [SCOPE 143 / T040] END
 });
 // [SCOPE 143 / T035] END
 

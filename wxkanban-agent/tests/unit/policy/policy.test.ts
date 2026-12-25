@@ -147,6 +147,7 @@ describe("SCOPE-123 FR-008 — every command is classified; the list is asserted
       AuditFences: "cross-cutting",
       KitStatus: "cross-cutting",
       KitConfigure: "cross-cutting",
+      KitStoreToken: "cross-cutting", // [SCOPE 143 / T042]
       ScaffoldFrontend: "cross-cutting",
       ArchiveFiles: "cross-cutting",
       Ref: "cross-cutting", // [SCOPE 162 / T012]

@@ -255,6 +255,7 @@ export class WorkflowEngine {
 	// The handler shipped with spec 028/T020 but was never routed, so every
 	// invocation fell through to the policy adapter's unknown-command branch and
 	// reported a stage violation. Synchronous handler; no MCP call.
+	// MODIFIED-BY: [SCOPE 143 / T042] — the send switch
 	static async runKitConfigure(
 		context: ProjectContext,
 		options: Record<string, unknown>,
@@ -274,8 +275,15 @@ export class WorkflowEngine {
 			return { result, audit };
 		}
 
-		const { handleKitConfigureCommand } = await import('./command-handlers/kit-configure');
+		const { agentRunsOption, handleKitConfigureCommand } = await import('./command-handlers/kit-configure');
+		const agentRuns = agentRunsOption(options);
+		if (agentRuns.error) {
+			const result: CommandResult<Record<string, unknown>> = { success: false, error: agentRuns.error };
+			const audit: AuditRecord = { timestamp, command: 'kit:configure', input: auditInput, result: result as unknown as Record<string, unknown>, user };
+			return { result, audit };
+		}
 		const handlerResult = handleKitConfigureCommand({
+			agentRuns: agentRuns.value,
 			token: (options['token'] as string | undefined) ?? '',
 			projectId:
 				(options['project-id'] as string | undefined) ??
@@ -302,6 +310,35 @@ export class WorkflowEngine {
 		return { result, audit };
 	}
 	// [SCOPE 095 / T007] END
+
+	// [SCOPE 143 / T042] BEGIN — kit:store-token dispatch (FR-031); the CLI runs the handler directly
+	static async runKitStoreToken(
+		context: ProjectContext,
+		options: Record<string, unknown>,
+		user?: string,
+	): Promise<{ result: CommandResult<Record<string, unknown>>; audit: AuditRecord }> {
+		const timestamp = new Date().toISOString();
+		const done = (result: CommandResult<Record<string, unknown>>): { result: CommandResult<Record<string, unknown>>; audit: AuditRecord } => ({
+			result,
+			audit: { timestamp, command: 'kit:store-token', input: options, result: result as unknown as Record<string, unknown>, user },
+		});
+		const policy = evaluateStageOnly(context.scope, 'kit:store-token', context.customCommands);
+		if (!policy.allowed) return done({ success: false, error: policy.reason });
+
+		const { handleKitStoreTokenCommand } = await import('./command-handlers/kit-store-token');
+		const stored = await handleKitStoreTokenCommand({
+			projectRoot:
+				(options['project-root'] as string | undefined) ??
+				(options['projectRoot'] as string | undefined),
+		});
+		process.stdout.write(`${stored.message}\n`);
+		return done(
+			stored.exitCode === 0
+				? { success: true, artifact: { message: stored.message, exitCode: stored.exitCode } }
+				: { success: false, error: stored.message },
+		);
+	}
+	// [SCOPE 143 / T042] END
 
 	static async runScaffoldFrontend(
 		context: ProjectContext,
@@ -682,6 +719,8 @@ export class WorkflowEngine {
 			// [SCOPE 095 / T007] Amendment A — bootstrap command, previously unrouted.
 			case 'kit:configure':
 				return WorkflowEngine.runKitConfigure(context, input, user);
+			case 'kit:store-token': // [SCOPE 143 / T042]
+				return WorkflowEngine.runKitStoreToken(context, input, user);
 			case 'scaffold:frontend':
 				return WorkflowEngine.runScaffoldFrontend(context, input, user);
 			case 'archive:files':

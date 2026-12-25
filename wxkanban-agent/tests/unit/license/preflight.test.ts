@@ -137,6 +137,9 @@ describe("assertEntitled — cached token (offline, no refresh)", () => {
     const recovery = await assertEntitled({ command: "kit:configure", ...lockout });
     expect(recovery.allowed).toBe(true);
     expect(recovery.source).toBe("exempt");
+
+    const store = await assertEntitled({ command: "kit:store-token", ...lockout }); // [SCOPE 143 / T042]
+    expect(store.source).toBe("exempt");
   });
 
   it("does NOT honor a token whose clock was rolled back before issue", async () => {

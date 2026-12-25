@@ -44,10 +44,13 @@ never email).
 
 ```bash
 wxkanban-agent kit:configure \
-  --token <token copied from the Admin → API Tokens modal> \
   --project-id <your-project-uuid> \
   --mcp-url https://mcp.wxperts.com
 ```
+
+It asks for the token you copied and shows nothing as you type or paste. In a
+script, give the token on standard input with `--token-stdin`. `--token <token>`
+works too, but leaves the token in your shell history and in the process list.
 
 This writes three fields atomically into `.wxai/project.json`:
 
@@ -61,8 +64,8 @@ This writes three fields atomically into `.wxai/project.json`:
 }
 ```
 
-The token is never echoed in full to the terminal; the command prints
-`wxk_***...***xxxx` for confirmation only.
+The token is never echoed to the terminal; the command prints at most its last
+4 characters, for confirmation only.
 
 ---
 

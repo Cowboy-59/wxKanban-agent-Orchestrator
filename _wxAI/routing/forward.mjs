@@ -10,6 +10,10 @@
 // rejects that record for this run (it stays unforwarded) and is counted, so a record the server cannot
 // take never blocks the rest.
 //
+// 401 and 403 are the token's fault, not the record's (SPEC-143 T040, FR-032): the pass stops at once,
+// every record not yet sent stays waiting, nothing goes to the rejected ledger, and one line with the
+// status, the time and the waiting count is added to decisions/agentrun-refused.jsonl.
+//
 // Project resolution (SPEC-143 T033, FR-022): a record carrying a taskid is sent as-is — the server
 // resolves its project from the task. A record with neither a taskid nor its own projectid takes this
 // machine's token-bound project when one is stored; with no task, no projectid and no token project,
@@ -21,16 +25,20 @@
 // token-store.mjs), found by the project folder. Never a project file. With no URL or no token nothing
 // is sent (exit 0). No line this prints ever contains the token.
 //
+// A project can switch sending off (T042, FR-029: kit:configure --no-agent-runs). Then nothing is sent
+// from it, whatever is configured; the local log still grows.
+//
 // Run by forward-hook.mjs, detached, on Stop and SessionStart (install.mjs).
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { findForRoot, DEFAULT_AGENTRUNS_URL } from './token-store.mjs';
+import { agentRunsSetting, findForRoot, DEFAULT_AGENTRUNS_URL } from './token-store.mjs';
 import { logEvent } from './log.mjs';
 
 export const LOG_REL = join('decisions', 'agentrun-log.jsonl');
 export const FORWARDED_REL = join('decisions', 'agentrun-forwarded.txt');
 export const REJECTED_REL = join('decisions', 'agentrun-rejected.jsonl');
+export const REFUSED_REL = join('decisions', 'agentrun-refused.jsonl');
 export const LOCK_REL = join('decisions', 'agentrun-forward.lock');
 /** A lock older than this is from a forward that died; it is taken over. */
 const STALE_LOCK_MS = 10 * 60 * 1000;
@@ -69,13 +77,14 @@ async function post(url, token, body, { retries, baseDelayMs }) {
 }
 
 // [SCOPE 143 / T025] BEGIN — where to send: env first, then this machine's token store (FR-003, FR-018)
+// MODIFIED-BY: [SCOPE 143 / T040] — also returns when the stored token was saved, so a new token clears a refusal
 /** { url, token, projectid, source } — source is 'env', 'store' or null when nothing is configured. */
 export function resolveTarget(root, { env = process.env, storeFile } = {}) {
   if (env.WXAI_AGENTRUNS_URL) {
     return { url: env.WXAI_AGENTRUNS_URL, token: env.WXAI_AGENTRUNS_TOKEN || null, projectid: env.WXAI_PROJECT_ID || null, source: 'env' };
   }
   const entry = storeFile ? findForRoot(root, storeFile) : findForRoot(root);
-  if (entry) return { url: entry.url || DEFAULT_AGENTRUNS_URL, token: entry.token, projectid: entry.projectid, source: 'store' };
+  if (entry) return { url: entry.url || DEFAULT_AGENTRUNS_URL, token: entry.token, projectid: entry.projectid, source: 'store', savedat: entry.savedat };
   return { url: null, token: null, projectid: null, source: null };
 }
 // [SCOPE 143 / T025] END
@@ -111,6 +120,39 @@ function readRejectedIds(file) {
 }
 // [SCOPE 143 / T034] END
 
+// [SCOPE 143 / T040] BEGIN — a refused token (401, 403) is logged and stays visible until a token works (FR-032)
+const isTokenRefusal = (status) => status === 401 || status === 403;
+
+/** The last line of the refusal log, or null. */
+function lastRefusalLine(root) {
+  const file = join(root, REFUSED_REL);
+  if (!existsSync(file)) return null;
+  try {
+    const lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim());
+    return lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+  } catch {
+    return null; // an unreadable log must never break a session
+  }
+}
+
+/** One line per refused pass, and one when a token works again: status, time, waiting count. Never the token. */
+function logTokenAnswer(root, status, waiting) {
+  try {
+    const file = join(root, REFUSED_REL);
+    mkdirSync(dirname(file), { recursive: true });
+    appendFileSync(file, JSON.stringify({ status, time: new Date().toISOString(), waiting }) + '\n', 'utf8');
+  } catch { /* the refusal log must never block forwarding */ }
+}
+
+/** The status the token in use was refused with, or null: no refusal, a later accepted send, or a newer stored token. */
+function currentRefusal(root, savedat) {
+  const last = lastRefusalLine(root);
+  if (!last || !isTokenRefusal(last.status)) return null;
+  if (savedat && Date.parse(savedat) > Date.parse(last.time)) return null;
+  return last.status;
+}
+// [SCOPE 143 / T040] END
+
 /** Records in the log, minus those already forwarded or permanently rejected, split by what this run can do with them. */
 function loadPending(root) {
   const logFile = join(root, LOG_REL);
@@ -140,27 +182,38 @@ function splitHeld(records, fill) {
   return { sendable, held };
 }
 
+// MODIFIED-BY: [SCOPE 143 / T040] — `refused` (401 or 403) is there only while the token in use stands refused
+// MODIFIED-BY: [SCOPE 143 / T042] — `sending` is there only when the project does not send its runs
 /**
  * Read-only: how many records are waiting and how many of them are held, with no network call.
  * Used by kit:status (`forward.mjs --stats`) to surface "held" without risking a send.
  */
 export function readPendingStats(root, { storeFile } = {}) {
-  const { projectid } = resolveTarget(root, { storeFile });
+  const { projectid, source, savedat } = resolveTarget(root, { storeFile });
   const { records, rejectedCount } = loadPending(root);
   const { held } = splitHeld(records, projectid || null);
-  return { pending: records.length, held, rejected: rejectedCount };
+  const refused = source ? currentRefusal(root, savedat) : null;
+  const sending = agentRunsSetting(root); // SCOPE 143 / T042: there only when the project does not send
+  return { pending: records.length, held, rejected: rejectedCount, ...(refused ? { refused } : {}), ...(sending === 'on' ? {} : { sending }) };
 }
 // [SCOPE 143 / T033] END
 
-/** @returns {Promise<{skipped?: string, sent: number, rejected: number, failed: number, held: number, pending: number, rejectedTotal: number}>} */
+/** @returns {Promise<{skipped?: string, refused?: number, sent: number, rejected: number, failed: number, held: number, pending: number, rejectedTotal: number}>} */
 export async function forward({ root, url, token, projectid, retries = 3, baseDelayMs = 500, storeFile } = {}) {
+  // [SCOPE 143 / T042] BEGIN — a project that switched sending off sends nothing (FR-029)
+  const setting = agentRunsSetting(root);
+  if (setting !== 'on') {
+    const skipped = setting === 'off' ? 'agent runs: not sent for this project' : '.wxai/project.json is not valid JSON, so the send setting is unknown. Nothing forwarded.';
+    return { skipped, sent: 0, rejected: 0, failed: 0, held: 0, pending: 0, rejectedTotal: readPendingStats(root, { storeFile }).rejected };
+  }
+  // [SCOPE 143 / T042] END
   if (url === undefined) {
     const t = resolveTarget(root, { storeFile });
     url = t.url;
     token = token ?? t.token;
     projectid = projectid ?? t.projectid;
   }
-  if (!url) return { skipped: 'No agent-runs URL or project token on this machine; run kit:configure. Nothing forwarded.', sent: 0, rejected: 0, failed: 0, held: 0, pending: 0, rejectedTotal: readPendingStats(root, { storeFile }).rejected };
+  if (!url) return { skipped: 'No agent-runs URL or project token on this machine; run kit:store-token, or kit:configure --token-stdin to give one. Nothing forwarded.', sent: 0, rejected: 0, failed: 0, held: 0, pending: 0, rejectedTotal: readPendingStats(root, { storeFile }).rejected };
   const release = takeLock(root);
   if (!release) return { skipped: 'Another forward is running for this project.', sent: 0, rejected: 0, failed: 0, held: 0, pending: 0, rejectedTotal: readPendingStats(root, { storeFile }).rejected };
   try {
@@ -171,6 +224,7 @@ export async function forward({ root, url, token, projectid, retries = 3, baseDe
     // and only when there is one; otherwise it is held, never posted (FR-022).
     const { sendable, held } = splitHeld(records, fill);
     let sent = 0, rejected = 0, failed = 0;
+    let refused = null;
     for (const r of sendable) {
       const body = r.taskid || r.projectid || !fill ? r : { ...r, projectid: fill };
       // [SCOPE 143 / T033] END
@@ -179,6 +233,11 @@ export async function forward({ root, url, token, projectid, retries = 3, baseDe
         mkdirSync(dirname(doneFile), { recursive: true });
         appendFileSync(doneFile, r.id + '\n', 'utf8');
         sent++;
+      } else if (isTokenRefusal(res.status)) {
+        // [SCOPE 143 / T040] BEGIN — the token is at fault: stop here, every unsent record stays waiting (FR-032)
+        refused = res.status;
+        break;
+        // [SCOPE 143 / T040] END
       } else if (res.status >= 400 && res.status < 500 && res.status !== 429) {
         // [SCOPE 143 / T034] BEGIN — permanent 4xx: ledger it so it is never retried except by the
         // T038 re-send script, and record it in the routing audit log (SOC2 CC7.2, FR-023)
@@ -191,6 +250,14 @@ export async function forward({ root, url, token, projectid, retries = 3, baseDe
         // [SCOPE 143 / T034] END
       } else failed++;
     }
+    // [SCOPE 143 / T040] BEGIN — log the refusal, or that a token refused earlier works again (FR-032)
+    if (refused) {
+      const pending = sendable.length - sent - rejected + held;
+      logTokenAnswer(root, refused, pending);
+      return { refused, sent, rejected, failed, held, pending, rejectedTotal: alreadyRejected + rejected };
+    }
+    if (sent + rejected > 0 && isTokenRefusal(lastRefusalLine(root)?.status)) logTokenAnswer(root, 200, failed + held);
+    // [SCOPE 143 / T040] END
     return { sent, rejected, failed, held, pending: failed + held, rejectedTotal: alreadyRejected + rejected };
   } finally {
     release();
@@ -209,7 +276,8 @@ async function main(argv) {
   const delay = d >= 0 ? Number(argv[d + 1]) : 0;
   if (Number.isFinite(delay) && delay > 0) await sleep(Math.min(delay, 30_000));
   const r = await forward({ root });
-  process.stdout.write((r.skipped ?? `Forwarded ${r.sent}; rejected ${r.rejected} (${r.rejectedTotal} total); failed ${r.failed}; held ${r.held}.`) + '\n');
+  const refusedText = r.refused ? ` Token refused (HTTP ${r.refused}); ${r.pending} record(s) still waiting.` : '';
+  process.stdout.write((r.skipped ?? `Forwarded ${r.sent}; rejected ${r.rejected} (${r.rejectedTotal} total); failed ${r.failed}; held ${r.held}.${refusedText}`) + '\n');
   process.exit(0);
 }
 // [SCOPE 143 / T033] END

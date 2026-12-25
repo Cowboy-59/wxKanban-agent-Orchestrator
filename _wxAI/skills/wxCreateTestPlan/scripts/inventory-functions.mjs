@@ -651,7 +651,7 @@ units.sort(
 
 const report = {
   generatedFor: rootArg,
-  scanned: { dirs: scanDirs.map((d) => relative(repoRoot, d).replace(/\\/g, '/')), files: files.length },
+  scanned: { dirs: [relative(repoRoot, root).replace(/\\/g, '/') || '.'], files: files.length },
   totals: {
     units: units.length,
     byKind: tally('kind'),

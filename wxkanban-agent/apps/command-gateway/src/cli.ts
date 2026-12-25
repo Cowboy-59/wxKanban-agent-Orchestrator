@@ -30,7 +30,10 @@ import { materializeStack } from '../../../core/orchestrator/command-handlers/ma
 import { handleRefCommand } from '../../../core/orchestrator/command-handlers/ref';
 // [SCOPE 095 / T007] kit:configure runs before any project config exists — see
 // runKitConfigureBootstrap below (Amendment A, FR-007).
-import { handleKitConfigureCommand } from '../../../core/orchestrator/command-handlers/kit-configure';
+import { agentRunsOption, configuredProjectId, handleKitConfigureCommand, KIT_TOKEN_HELP, otherTokenReadFirst } from '../../../core/orchestrator/command-handlers/kit-configure';
+import { readTokenInput } from '../../../core/orchestrator/command-handlers/kit-token-input'; // [SCOPE 143 / T043]
+// [SCOPE 143 / T042] stores the already configured token on this machine; needs no project config either
+import { handleKitStoreTokenCommand } from '../../../core/orchestrator/command-handlers/kit-store-token';
 // BUG-REPORT-kit-dbpush-tls-and-packaging.md — trust the OS cert store so the
 // gateway works behind a corporate TLS-inspection proxy (Issue 1), and load
 // .env so every gateway command (dbpush etc.) is authenticated (Issue 4).
@@ -126,6 +129,7 @@ function printAvailableCommands(customCommands?: string[]): void {
 	for (const c of commands.filter((x) => x.scoping !== 'scoped')) {
 		out(`  ${c.command}`);
 	}
+	out(`\n${KIT_TOKEN_HELP.join('\n')}`); // [SCOPE 143 / T042]
 	console.log(`\nUsage: wxkanban-agent <command> [options]`);
 	console.log(`\nFlag conventions:`);
 	console.log(`  --key value      space-separated`);
@@ -239,7 +243,9 @@ function createFileBasedProposalSource(
 // kit init first." on precisely the un-bootstrapped project kit:configure exists
 // to bootstrap. Parses its own flags (both `--k v` and `--k=v`) and returns the
 // handler's exit code. The HTTP gateway surface routes through dispatch() instead.
-function runKitConfigureBootstrap(args: string[]): number {
+// MODIFIED-BY: [SCOPE 143 / T042] — the send switch, --no-rescue-tokens, and the note on another token
+// MODIFIED-BY: [SCOPE 143 / T043] — the token from standard input or a hidden prompt
+async function runKitConfigureBootstrap(args: string[], readerEnv: NodeJS.ProcessEnv): Promise<number> {
 	const flags: Record<string, string> = {};
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
@@ -264,17 +270,40 @@ function runKitConfigureBootstrap(args: string[]): number {
 		return undefined;
 	};
 
+	const agentRuns = agentRunsOption(flags); // [SCOPE 143 / T042]
+	if (agentRuns.error) {
+		process.stdout.write(`${agentRuns.error}\n`);
+		return 2;
+	}
+	const projectRoot = pick('project-root', 'projectRoot');
+	// [SCOPE 143 / T043] BEGIN — standard input, hidden prompt or --token; the send switch alone needs none (FR-030)
+	const switchOnly = agentRuns.value !== undefined && flags['token'] === undefined && pick('token-stdin', 'tokenStdin') === undefined;
+	const given = switchOnly ? { token: '' } : await readTokenInput(flags);
+	if (given.error) {
+		process.stdout.write(`${given.error}\n`);
+		return 2;
+	}
+	const token = given.token;
+	if (!token && !switchOnly) agentRuns.value = undefined; // a token was asked for and none came: change nothing
+	// [SCOPE 143 / T043] END
+
 	const result = handleKitConfigureCommand({
-		token: pick('token') ?? '',
+		token,
 		// loadProjectEnv() has already run, so a .env-supplied project id is a
 		// usable default when the flag is omitted.
-		projectId: pick('project-id', 'projectId') ?? process.env['WXKANBAN_PROJECT_ID'] ?? '',
+		// [SCOPE 143 / T043] then the id the project's own kit files hold, so giving a new token needs no id
+		projectId: pick('project-id', 'projectId') ?? (process.env['WXKANBAN_PROJECT_ID'] || await configuredProjectId(projectRoot ?? process.cwd())) ?? '',
 		mcpUrl: pick('mcp-url', 'mcpUrl'),
 		writeTo: pick('write-to', 'writeTo') === '.env' ? '.env' : '.wxai',
-		projectRoot: pick('project-root', 'projectRoot'),
+		projectRoot,
 		// [SCOPE 143 / T027] --no-session-defaults opts out of the FR-020 installer
 		noSessionDefaults: pick('no-session-defaults', 'noSessionDefaults') === 'true',
+		noRescueTokens: pick('no-rescue-tokens', 'noRescueTokens') === 'true',
+		agentRuns: agentRuns.value,
 	});
+	const otherToken = result.exitCode === 0 && token
+		? await otherTokenReadFirst({ projectRoot: projectRoot ?? process.cwd(), token, env: readerEnv })
+		: null;
 	// Human-facing CLI output goes to STDOUT via process.stdout.write — this is
 	// program output a customer reads, not a log record. The operational record
 	// goes to STDERR so piping stdout stays clean. Pino is deliberately NOT used:
@@ -282,9 +311,9 @@ function runKitConfigureBootstrap(args: string[]): number {
 	// like the pg/drizzle exclusion), and adding one for two lines would put a new
 	// runtime dep in front of every consumer. Every sibling call site in the kit
 	// uses console.* for the same reason.
-	process.stdout.write(`${result.message}\n`);
+	process.stdout.write(`${result.message}\n${otherToken ? `${otherToken}\n` : ''}`);
 	console.error(
-		`[kit:configure] exit=${result.exitCode} writeTo=${pick('write-to', 'writeTo') === '.env' ? '.env' : '.wxai'} tokenSupplied=${pick('token') ? 'yes' : 'no'}`,
+		`[kit:configure] exit=${result.exitCode} writeTo=${pick('write-to', 'writeTo') === '.env' ? '.env' : '.wxai'} tokenSupplied=${token ? 'yes' : 'no'}`,
 	);
 	return result.exitCode;
 }
@@ -292,16 +321,34 @@ function runKitConfigureBootstrap(args: string[]): number {
 
 async function main(): Promise<void> {
 	trustSystemCertificates();
+	// [SCOPE 143 / T042] The token reader names the place a token came from, so it must see the environment
+	// value as the person set it, not one loadProjectEnv() copies in from a file.
+	const envToken = process.env['WXKANBAN_API_TOKEN'];
 	loadProjectEnv();
+	const readerEnv: NodeJS.ProcessEnv = { ...process.env, WXKANBAN_API_TOKEN: envToken };
 	noticeRetiredRoomKeys(process.cwd()); // [SCOPE 150 / T006]
 	const args = process.argv.slice(2);
+
+	// [SCOPE 143 / T042] help for the two token commands, before either one does anything
+	if ((args[0] === 'kit:configure' || args[0] === 'kit:store-token') && (args[1] === '--help' || args[1] === '-h')) {
+		process.stdout.write(`${KIT_TOKEN_HELP.join('\n')}\n`);
+		return;
+	}
 
 	// [SCOPE 095 / T007] Bootstrap command — must be reachable before the project
 	// config it writes exists. Keep this above loadProjectConfig().
 	if (args[0] === 'kit:configure') {
-		process.exitCode = runKitConfigureBootstrap(args.slice(1));
+		process.exitCode = await runKitConfigureBootstrap(args.slice(1), readerEnv);
 		return;
 	}
+	// [SCOPE 143 / T042] BEGIN — kit:store-token: this folder's configured token to this machine's store (FR-031)
+	if (args[0] === 'kit:store-token') {
+		const stored = await handleKitStoreTokenCommand({ env: readerEnv });
+		process.stdout.write(`${stored.message}\n`);
+		process.exitCode = stored.exitCode;
+		return;
+	}
+	// [SCOPE 143 / T042] END
 
 	const config = loadProjectConfig();
 	const context = resolveProjectContext(config);

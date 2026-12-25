@@ -24,7 +24,8 @@ export type EntitlementMode = "enforce" | "monitor" | "off";
 // Commands that must run even when entitlement has lapsed, so the customer can
 // see their state and recover. kit:configure installs the API token the refresh
 // needs, so gating it locks out the recovery path itself (SCOPE-095 FR-008).
-const EXEMPT_COMMANDS = new Set(["kit:status", "help", "kit:configure"]);
+// [SCOPE 143 / T042] kit:store-token only copies a configured token on this machine.
+const EXEMPT_COMMANDS = new Set(["kit:status", "help", "kit:configure", "kit:store-token"]);
 
 export interface RefreshResult {
   enforced: boolean; // server has a signing key configured

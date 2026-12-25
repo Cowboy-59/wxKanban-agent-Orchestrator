@@ -310,9 +310,11 @@ Custom commands are allowed in **every lifecycle stage** (like cross-cutting com
 #    (Copy Token / Environment Setup) and is already written into the kit.
 #    Only an admin or a user assigned to the project sees these buttons.
 #
-# 2. Configure the kit (only needed if you are not using the downloaded kit as-is):
+# 2. Configure the kit (only needed if you are not using the downloaded kit as-is).
+#    It asks for the token and shows nothing as you type or paste. In a script, give
+#    the token on standard input with --token-stdin. --token <token> works too, but
+#    leaves the token in your shell history and in the process list.
 wxkanban-agent kit:configure \
-  --token <the token shown when you downloaded the kit> \
   --project-id <uuid> \
   --mcp-url https://mcp.wxperts.com
 

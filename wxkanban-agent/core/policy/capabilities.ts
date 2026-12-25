@@ -24,6 +24,8 @@ export enum Capability {
   // SCOPE-095 Amendment A / T007 — the hosted-MCP bootstrap command. Cross-
   // cutting by necessity: it runs on a project that has no lifecycle stage yet.
   KitConfigure = "KitConfigure",
+  // [SCOPE 143 / T042] stores the project's configured token on this machine; no scope, every phase.
+  KitStoreToken = "KitStoreToken",
   ScaffoldFrontend = "ScaffoldFrontend",
   // Spec 103 / T007 — reconcile a scope/spec group's on-disk files to its
   // archived status (move to/from specs/_archive/). Local FS only, every phase.
@@ -77,6 +79,7 @@ export const capabilityScoping: Readonly<Record<Capability, CommandScoping>> = {
   [Capability.AuditFences]: "cross-cutting",
   [Capability.KitStatus]: "cross-cutting",
   [Capability.KitConfigure]: "cross-cutting",
+  [Capability.KitStoreToken]: "cross-cutting", // [SCOPE 143 / T042]
   [Capability.ScaffoldFrontend]: "cross-cutting",
   [Capability.ArchiveFiles]: "cross-cutting",
   [Capability.Ref]: "cross-cutting", // [SCOPE 162 / T012]
@@ -174,6 +177,12 @@ export const gateTable: Readonly<Record<Capability, CapabilityGate>> = {
   // contradiction: it writes the config the stage is read from, so any gate
   // narrower than "all" locks the customer out of their own setup.
   [Capability.KitConfigure]: {
+    allowedPhases: "all",
+    requiresVerifiedSpec: false,
+    allowsEscalation: false,
+  },
+  // [SCOPE 143 / T042] kit:store-token acts on this machine only; runs in every phase.
+  [Capability.KitStoreToken]: {
     allowedPhases: "all",
     requiresVerifiedSpec: false,
     allowsEscalation: false,

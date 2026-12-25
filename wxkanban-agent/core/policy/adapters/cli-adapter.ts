@@ -64,6 +64,8 @@ const CLI_COMMAND_TO_CAPABILITY: Readonly<Record<string, Capability>> = {
   // stage violation (customer report bd756151). SCOPE-123 FR-005 gives that
   // branch its own message.
   "kit:configure": Capability.KitConfigure,
+  // [SCOPE 143 / T042] stores the already configured project token on this machine (FR-031).
+  "kit:store-token": Capability.KitStoreToken,
   "scaffold:frontend": Capability.ScaffoldFrontend,
   "archive:files": Capability.ArchiveFiles,
   // [SCOPE 162 / T012] Project Reference lookup (FR-011).

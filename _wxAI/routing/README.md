@@ -7,19 +7,30 @@ own model.
 
 ## Setting it up
 
-Run kit setup once per machine, with the project API token from the web app's Kit tab:
+Run kit setup once per machine, with the project API token from the web app's Kit tab. Put the token in
+a file and give it on standard input:
 
 ```
-wxkanban-agent kit:configure --token <project API token> --project-id <project id>
+wxkanban-agent kit:configure --token-stdin --project-id <project id> < <file with the token>
 ```
+
+Without a token flag, kit:configure asks for the token at a hidden prompt. `--token <token>` works too,
+but leaves the token in your shell history and in the process list.
 
 Besides its usual config, kit:configure now:
 
 - **stores the token on this machine only**, in `~/.wxai/agentrun-tokens.json`. That is outside the
   project folder, so it can't be committed or shipped in a kit release. The forwarder looks it up
-  by project folder and never reads `.env` or any other project file.
+  by project folder and takes a token from no project file.
 - **installs the routing hooks** into `.claude/settings.json`. Every other hook in that file is left
   alone, and running it again changes nothing.
+
+**The project already has a token configured, but this machine's store is empty?** Run
+`wxkanban-agent kit:store-token`. It copies the configured token to the store and writes nothing else.
+A kit upgrade does the same when the store holds no token for the project; it never replaces one.
+
+**To stop sending runs for a project**, run `wxkanban-agent kit:configure --no-agent-runs`
+(`--agent-runs` turns it back on). Runs are still recorded in the project's own log.
 
 The first kit session after a kit upgrade installs the hooks again, once for each new version. So
 new hooks arrive with the kit. If you removed them (`node _wxAI/routing/install.mjs --uninstall`),
@@ -42,7 +53,9 @@ active and waiting seconds. It never holds prompt text, code or file contents.
 
 Each record is sent once. When the server accepts it, its id is added to
 `decisions/agentrun-forwarded.txt`. If the network is down, the record stays in the log and the next
-session sends it. The run log, the sent list and the token are never shipped in a kit release (the
+session sends it. If the server refuses the token (HTTP 401 or 403), sending stops and every record
+stays waiting; the session start and `kit:status` say so until a working token is stored. Each refusal
+is noted in `decisions/agentrun-refused.jsonl` with its status, time and waiting count. The run log, the sent list and the token are never shipped in a kit release (the
 release secret gate refuses them).
 
 ## Which model runs a task
