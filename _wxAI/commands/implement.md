@@ -19,9 +19,9 @@ the step itself.
 | Phase | Runs in | Model |
 |-------|---------|-------|
 | 1 Validate spec | main session | — |
-| 2 Execute tasks | a subagent per easy or moderate task; heavy tasks in the main session | by difficulty, below |
+| 2 Execute tasks | one subagent per batch of easy tasks or per moderate task; heavy tasks in the main session | by difficulty, below |
 | 3 Report | main session | — |
-| 4 Advisory review | one subagent per track | Sonnet; Opus when the diff is heavy |
+| 4 Advisory review | one subagent per track | Sonnet |
 | 4b Conversion parity | one subagent | Sonnet |
 | 5 Test plan | subagents for the drafting and the item bodies; the gates in the main session | Sonnet |
 | 5b Seed | one subagent | Sonnet; Opus when an adapter must be generated |
@@ -36,6 +36,8 @@ the step itself.
 - [ ] Resolve the model with `node _wxAI/routing/tiers.mjs --difficulty <class>`. It honors the
   project's override in `decisions/settings.yaml`. Pass the Agent tool the family alias in the
   resolved id (`haiku`, `sonnet`, `opus`), not the full id.
+- [ ] Classify and resolve every task in one shell command (a loop over the tasks), and log every
+  choice in one command once the plan is shown. Never three commands per task.
 - [ ] A `heavy` class runs in the main session, not in a subagent on Opus: the main session already
   holds the context.
 - [ ] **Show the plan before launching anything**: one line per unit of work with its class, the
@@ -44,8 +46,9 @@ the step itself.
   `node --input-type=module -e "import { appendRoutingEvent } from './_wxAI/routing/tiers.mjs'; appendRoutingEvent('.', { event: 'model-choice', taskid: '<Tnnn or phase>', command: 'implement', to: '<class> (<model id>)', reason: '<reasons>', evidence: 'difficulty.mjs' })"`.
   Record the model from the tool's output, never from what a model says about itself.
 
-**What every subagent brief carries.** A subagent sees only its brief. Give it the task text, the
-spec's FRs it serves, `stack.md`, the files it may touch, and the house rules: no `any`, Pino not
+**What every subagent brief carries.** A subagent sees only its brief. Give it the task ID and text,
+the FR numbers it serves, the paths of the spec, `tasks.md` and `stack.md` (paths, never pasted
+contents), the files it may touch, and the house rules: no `any`, Pino not
 `console.log`, the code-fence convention, US spelling. Ask for a summary back — files changed, tests
 run with their result, anything blocked — not file contents.
 
@@ -54,7 +57,7 @@ more; they share a working tree and a test run. Read-only subagents (Phases 4 an
 at once. Neither ever exceeds `--cap`. The cap limits how many run together, never which model each
 one uses: under `--cap=1` every subagent still runs on its own model, one after another.
 
-**What a subagent never does:** run git or push, write to a production database, or ask the user
+**What a subagent never does:** run a git command that changes anything, push, write to a production database, or ask the user
 anything. **Every approval gate in this command stays in the main session.**
 
 **Fallback.** If the routing scripts cannot run, the resolved model is not one the subagent tool
@@ -73,11 +76,7 @@ before, and say so in one line.
 - `--auto-complete` (optional): Automatically mark completed tasks
 - `--cap=<n>` (optional): the most subagents this run may use at once — the same flag and meaning as
   `/wxG-O-D`, which passes its own cap when it runs implement. `--cap=1` makes the run serial.
-
-## MCP Tools Used
-- `project.list_open_items` — Get spec tasks and documents
-- `project.update_task_status` — Update task progress
-- `project.capture_event` — Log implementation events
+- `--full` (optional): run Phases 4 to 5b even when tasks are still open
 
 ## Implementation Phases
 
@@ -94,8 +93,8 @@ before, and say so in one line.
   serves.
 - [ ] For each task:
   - Call `project.update_task_status` to mark `in_progress`
-  - Execute implementation logic — in a subagent on the resolved model for an `easy` or `moderate`
-    task, in the main session for a `heavy` one
+  - Execute implementation logic — `easy` tasks that touch the same folder share one subagent (up
+    to 5 per subagent), a `moderate` task gets its own, a `heavy` one runs in the main session
   - Task subagents run one at a time. With `--cap=<n>` above 1, up to n tasks marked `[P]` that
     share no file may run in parallel; every other task runs in order
   - After each subagent returns, the main session checks its work: run `wxkanban-agent auditfences --files <paths>`
@@ -119,6 +118,11 @@ before, and say so in one line.
   - `rawContent`: Implementation summary
   - `specId` (optional): the spec UUID, so the report is traceable to its spec
 
+### When Phases 4 to 5b run
+Run Phases 4, 4b, 5 and 5b only when this run leaves no task of the spec open, or when `--full` is
+passed. Otherwise skip them and say so in one line:
+`Review, test plan and seed wait for the last task (<n> open). Pass --full to run them now.`
+
 ### Phase 4: Advisory Review (wxUIUXCodeReview)
 After the implementation report, run an **advisory** combined code + UI/UX review over
 the changes this run produced — it never blocks completion; implement is already reported done.
@@ -127,7 +131,7 @@ the changes this run produced — it never blocks completion; implement is alrea
 - [ ] Run the `wxUIUXCodeReview` command: call `project.get_command_prompt` with `{ "command": "wxuiuxcodereview" }` and follow the returned methodology against those changes. If unavailable, fall back to the `wxUIUXCodeReview` skill under `.claude/skills/wxUIUXCodeReview/`, which ships with the kit and carries the same methodology. If neither is available, say so plainly and skip Phase 4; never improvise a review from memory or report one as if the methodology had been applied.
 - [ ] **Declare this is an auto-run** so the review applies its diff-bounded dimension set (see *Dimension scope by invocation* in that methodology). The repo-wide dimensions — wiring/reachability, test-suite validity, claim-vs-code, and defaults & first-run — are **not** run here: they need searches beyond the diff and surface mostly pre-existing findings, which would reprint on every implement run. They belong to an explicit `/wxUIUXCodeReview` or `/wxUIUXCodeReview --audit`.
 - [ ] Run the track(s) that match the diff: the code track always; the UI/UX track only when the run touched frontend files (`.tsx`/`.jsx`/`.css`/Tailwind/shadcn). Use a static UI review — do not launch the app here.
-- [ ] Run each track in its own subagent on Sonnet, in parallel unless `--cap=1`. Run the code track on Opus when the diff touches security, auth, money or schema. Each brief carries the methodology, the diff and the auto-run declaration; each returns its findings only.
+- [ ] Run each track in its own subagent on Sonnet, in parallel unless `--cap=1`. Each brief names the methodology file and the changed files by path and carries the auto-run declaration; the subagent reads them itself and returns its findings only.
 - [ ] Print the review findings (ordered by severity: must-fix / should-fix / nit) after the implement report.
 - [ ] Do **not** auto-apply fixes, edit code, restyle, or mark tasks blocked based on the review — surface findings for the user to act on. must-fix findings are called out prominently but do not fail the run.
 
@@ -287,24 +291,8 @@ Task Execution:
 
 Progress: {{progress_percentage}}%
 
-MCP Tools Used:
-  - project.list_open_items: 1
-  - project.update_task_status: {{update_count}}
-  - project.capture_event: 1
-
 Next Steps:
   1. Review blocked tasks if any
   2. Run `push` to sync all changes to database
   3. Continue with remaining tasks
 ```
-
-## Error Handling
-- Spec not found exits with code 1
-- Invalid phase (not in implementation) warns user
-- Task execution failures logged with details
-- All operations logged for audit trail
-
-## Related Commands
-- `createspecs` — Create new spec with lifecycle
-- `push` — Validate and push all data to database
-- `help` — Show all available commands
