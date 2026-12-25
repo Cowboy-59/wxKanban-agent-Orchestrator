@@ -28,7 +28,7 @@ import path from 'node:path';
 import tls from 'node:tls';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
@@ -1130,6 +1130,27 @@ function updateProjectConfigVersion(toVersion, { dryRun = false } = {}) {
   } catch { /* best effort — a stale cache only delays the next measurement */ }
 }
 
+// [SCOPE 143 / T044] BEGIN — the upgrade stores the project token agent runs are sent with (FR-029)
+// Best effort, never fatal to the upgrade. Only fills an empty place: a stored token is never
+// replaced, and with sending switched off (kit:configure --no-agent-runs) nothing is stored. The
+// printed line never holds a token. The reader is loaded at run time from the kit this upgrade has
+// just extracted; a kit that does not carry it leaves the store as it was.
+async function storeAgentRunToken({ dryRun = false } = {}) {
+  if (dryRun) {
+    log('info', 'agent runs: the project token would be stored on this machine if none is stored yet');
+    return;
+  }
+  try {
+    const reader = pathToFileURL(path.join(root, '_wxAI', 'routing', 'configured-token.mjs')).href;
+    const { storeConfiguredToken } = await import(reader);
+    const { outcome, line } = storeConfiguredToken({ root, replace: false });
+    log(outcome === 'not-stored' ? 'warn' : 'ok', line);
+  } catch {
+    log('warn', 'agent runs: token NOT stored: _wxAI/routing/configured-token.mjs could not be loaded');
+  }
+}
+// [SCOPE 143 / T044] END
+
 function runInit({ dryRun = false } = {}) {
   if (dryRun) {
     // Never spawned in a preview: init installs dependencies and restarts
@@ -1340,6 +1361,9 @@ async function applyUpgrade({ download, manifest, dryRun, assumeYes, pendingWrit
 
   updateProjectConfigVersion(download.toVersion, { dryRun });
   if (dryRun) alsoWrites.push(`set .wxkanban-project.json version to ${download.toVersion}`);
+
+  await storeAgentRunToken({ dryRun }); // [SCOPE 143 / T044]
+  if (dryRun) alsoWrites.push('store the project token for agent runs on this machine, if none is stored yet');
 
   console.log('');
   runInit({ dryRun });
