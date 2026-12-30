@@ -1151,6 +1151,34 @@ async function storeAgentRunToken({ dryRun = false } = {}) {
 }
 // [SCOPE 143 / T044] END
 
+// [SCOPE 093 / T050] BEGIN — register the Context Engine hooks on a kit upgrade (FR-015)
+// Best effort, never fatal to the upgrade: never throws, never changes the exit code. The
+// installer ships in the kit this upgrade has just extracted; a kit that does not carry it is a
+// no-op. The project's off switches are not touched.
+function installContextEngineHooks({ root, dryRun = false, spawn = spawnSync } = {}) {
+  if (dryRun) {
+    log('info', 'context engine: the Context Engine hooks would be registered in this project');
+    return;
+  }
+  const installer = path.join(root, '_wxAI', 'engine', 'install-hook.mjs');
+  if (!fs.existsSync(installer)) return;
+  try {
+    const ce = spawn(process.execPath, [installer, '--root', root], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15_000,
+    });
+    if (ce.status === 0) {
+      log('ok', (ce.stdout || 'context engine hooks installed').trim());
+    } else {
+      log('warn', `context engine hooks NOT installed — ${(ce.stderr || ce.error?.message || 'unknown error').trim()}`);
+    }
+  } catch (err) {
+    log('warn', `context engine hooks NOT installed — ${err?.message || 'unknown error'}`);
+  }
+}
+// [SCOPE 093 / T050] END
+
 function runInit({ dryRun = false } = {}) {
   if (dryRun) {
     // Never spawned in a preview: init installs dependencies and restarts
@@ -1364,6 +1392,10 @@ async function applyUpgrade({ download, manifest, dryRun, assumeYes, pendingWrit
 
   await storeAgentRunToken({ dryRun }); // [SCOPE 143 / T044]
   if (dryRun) alsoWrites.push('store the project token for agent runs on this machine, if none is stored yet');
+
+  // [SCOPE 093 / T050] BEGIN — register the Context Engine hooks after the kit files are in place (FR-015)
+  installContextEngineHooks({ root, dryRun });
+  // [SCOPE 093 / T050] END
 
   console.log('');
   runInit({ dryRun });
