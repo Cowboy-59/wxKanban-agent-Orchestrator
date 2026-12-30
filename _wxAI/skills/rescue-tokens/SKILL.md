@@ -29,6 +29,15 @@ description: Use when user hits rate limits, quota exceeded errors, context exce
 - Context 45% + no rate limit → EMERGENCY (1 flag)
 - Context 9% + no rate limit + Sonnet → NOT emergency (0 flags)
 
+## Context Engine First
+
+The wxKanban Context Engine, when it is on, owns context pressure. Before any action on a context flag or a context row below, run `node _wxAI/engine/cli.mjs status` (in a repo without that file: `node "$CLAUDE_CONFIG_DIR/wxkanban/_wxAI/engine/cli.mjs" status` when `CLAUDE_CONFIG_DIR` is set, else `node ~/.claude/wxkanban/_wxAI/engine/cli.mjs status`).
+
+- First line is `Context engine: on` → take no context action and say nothing about it. The engine already acts; a second action on the same trigger loses its saved state.
+- Any other answer, or no such file → act as in the matrix.
+
+Rate limits, wrong model and verbose output stay yours either way.
+
 ## Action Matrix (No User Confirmation)
 
 | Symptom | Action | Rationalization to Counter |

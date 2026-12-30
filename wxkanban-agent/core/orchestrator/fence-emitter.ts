@@ -69,14 +69,17 @@ interface ParsedFence {
 }
 
 const COMMENT_PREFIX = `(?:\\/\\/|--|<!--|#|\\/\\*|\\{\\/\\*)`;
+// Feedback 7ea95d6f (triage 2026-12-25 G57): a fence typed on a keyboard with no em dash is still a
+// fence. Reading accepts an em dash, an en dash, "--" or "-"; writing still emits the em dash.
+const FENCE_DASH = `(?:—|–|--|-)`;
 const FENCE_BEGIN_RE = new RegExp(
-  `^\\s*${COMMENT_PREFIX}\\s*\\[SCOPE\\s+(\\d{3})\\s*\\/\\s*(T\\d+)\\]\\s+BEGIN\\s+—\\s+(.+?)(?:\\s+\\(replaces\\s+(\\d{3})\\/(T\\d+)\\))?\\s*(?:\\*\\/|-->)?\\s*\\}?\\s*$`,
+  `^\\s*${COMMENT_PREFIX}\\s*\\[SCOPE\\s+(\\d{3})\\s*\\/\\s*(T\\d+)\\]\\s+BEGIN\\s+${FENCE_DASH}\\s+(.+?)(?:\\s+\\(replaces\\s+(\\d{3})\\/(T\\d+)\\))?\\s*(?:\\*\\/|-->)?\\s*\\}?\\s*$`,
 );
 const FENCE_END_RE = new RegExp(
   `^\\s*${COMMENT_PREFIX}\\s*\\[SCOPE\\s+(\\d{3})\\s*\\/\\s*(T\\d+)\\]\\s+END\\s*(?:\\*\\/|-->)?\\s*\\}?\\s*$`,
 );
 const MODIFIED_BY_RE = new RegExp(
-  `^\\s*${COMMENT_PREFIX}\\s*\\[SCOPE\\s+(\\d{3})\\s*\\/\\s*(T\\d+)\\]\\s+MODIFIED-BY\\s+—\\s+(.+?)\\s*(?:\\*\\/|-->)?\\s*$`,
+  `^\\s*${COMMENT_PREFIX}\\s*\\[SCOPE\\s+(\\d{3})\\s*\\/\\s*(T\\d+)\\]\\s+MODIFIED-BY\\s+${FENCE_DASH}\\s+(.+?)\\s*(?:\\*\\/|-->)?\\s*$`,
 );
 
 export function truncateDescription(text: string): string {

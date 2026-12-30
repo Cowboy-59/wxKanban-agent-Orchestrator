@@ -281,7 +281,9 @@ export function buildLedgerEntry(item, answer, rationale, dateIso) {
 // MODIFIED-BY: [SCOPE 144 / T010] — approved_by is the Room Approver's name when the bridge passes one
 function defaultRunLedger(root, entryFile, approvedBy = 'owner') {
   const script = join(HERE, 'ledger.mjs');
+  // Feedback 8a2b439a (triage 2026-12-25 G04): no console window on Windows for a background launch.
   const out = execFileSync(process.execPath, [script, 'append', '--file', entryFile, '--approved-by', approvedBy, '--root', root], {
+    windowsHide: true,
     encoding: 'utf8',
   });
   return out;

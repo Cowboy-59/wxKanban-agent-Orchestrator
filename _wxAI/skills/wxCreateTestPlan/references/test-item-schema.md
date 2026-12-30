@@ -11,12 +11,15 @@ distinguish "absent" from "unknown".
 | Field | Type | Req | Rule |
 |---|---|:-:|---|
 | `id` | string | ✅ | `TC-<AREA>-<nnn>[-<V><n>]`. `AREA` ∈ `AUTH`, `API`, `DB`, `UI`, `FLOW`, `FN`, `MCP`, `SEC`. `nnn` zero-padded 3, unique within area. Variant suffix: `B`=boundary, `N`=negative, `P`=permission, `C`=concurrency, `R`=recovery (e.g. `TC-AUTH-004-N2`). Immutable once filed. |
-| `title` | string | ✅ | Imperative, states the expectation. ≤ 100 chars. `"POST /auth/signin returns 401 for a wrong password"`. Never `"test signin"`. |
+| `title` | string | ✅ | Imperative, states the expectation. Keep it near 100 chars; the filing limit is 255, and a longer title is refused with the item named. `"POST /auth/signin returns 401 for a wrong password"`. Never `"test signin"`. |
+| `executor` | enum | ✅ | **Who runs it**: `machine` (you run it in QA) \| `human` (a person runs it in UAT; stored now, withheld from testers until the release is promoted). Filing refuses an item without it. Independent of `origin`. |
+| `origin` | enum | ✅ | **Who wrote it**: `ai` for every item this command authors \| `user` only for an item a tester added. Filing defaults a missing value to `ai`. |
 | `requirementId` | string \| null | ✅ | `FR-###` from `specs/NNN-*/spec.md` (e.g. `FR-012`). `null` **only** with a `clarificationId` set — untraceable behavior is never silently self-justified. |
 | `specRef` | string \| null | ✅ | `specs/090-Registration/spec.md §4.2` — file + section backing `requirementId`. |
 | `unitId` | string | ✅ | Inventory `id` from `inventory.json`, prefixed by kind: `express-route:POST /auth/signin`, `drizzle-table:timeentries`, `ui-route:/dashboard`, `ui-flow-edge:/login->/dashboard`, `exported-function:generateInvoicePdf`, `exported-const-fn:hashPassword`, `class-method:TimeEntryService.stop`, `internal-function:normalizeEmail`, `mcp-tool:project_create_task`. On a stack inventoried through an adapter (SCOPE-127), it is the unit's `id` exactly — `<kind>:<name>`, e.g. `command:save_invoice`. Must exist in the inventory. |
 | `sourceRef` | string | ✅ | `src/server/routes/auth.ts:34` — file:line from the inventory. |
 | `fenceRef` | string \| null | ✅ | Code fence that authored the unit: `[SCOPE 090 / T003]`. `null` only for pre-spec-026 legacy declarations. |
+| `subjects` | object[] | ✅ | The code this item exercises: `{ sourcePath, sourceLine, unitId, role }`. `sourcePath` is required, repository-relative, with no `:line` suffix (≤ 500 chars); `sourceLine` is a whole number; `unitId` is the inventory id (≤ 500 chars); `role` ∈ `primary` \| `secondary`. Normally one entry built from `unitId` + `sourceRef`; a multi-screen flow declares one per screen. Change-impact analysis walks from every entry, and an item with `[]` falls back to Retest on every release. |
 | `gate` | enum | ✅ | Signoff gate this item belongs to: `smoke` (responds / no-crash, read-only or mocked) \| `crud` (real CRUD round-trip / behavior execution on a **non-prod** DB) \| `ui-flow` (Playwright page-to-page + per-screen functionality) \| `unit` (pure logic, no I/O). |
 | `layer` | enum | ✅ | Where the item asserts: `app` (through Express / the UI — the application boundary) \| `data` (below the application boundary — direct SQL, constraints, indexes, transactions). `data` items are authored by the DBA persona and carry the **database test item extension** below. |
 | `variant` | enum | ✅ | `happy` \| `boundary` \| `negative` \| `permission` \| `concurrency` \| `recovery`. |
@@ -40,6 +43,27 @@ distinguish "absent" from "unknown".
 | `rationale` | string \| null | ✅ | Why this item exists, when non-obvious (re-tiering, an odd partition, a compliance driver such as SOC 2 CC6.1). |
 | `tags` | string[] | ✅ | From the inventory `deps` plus `soc2`, `mutating`, `suite-level`, `parameterized`. |
 | `result` | object \| null | ✅ | `null` until executed; then `{ status, bucket, evidence, runId }`. `status` ∈ `pass` \| `fail` \| `skip` \| `blocked` \| `unresolved`; `bucket` ∈ `TEST-BUG` \| `CODE-BUG` \| `NOT-IMPLEMENTED` \| `SPEC-GAP` \| `UNRESOLVED` \| `null`. |
+
+### Filing limits
+
+`project_upsert_test_plan` checks every item before it writes anything and refuses the whole batch,
+naming the item key and field, when a value is over its limit or outside its list:
+
+| Field | Limit |
+|---|---|
+| `id` (filed as `itemKey`) | ≤ 100 chars |
+| `title` | ≤ 255 chars |
+| `requirementId` | ≤ 50 chars |
+| `specRef`, `automationRef` | ≤ 500 chars |
+| `fenceRef` | ≤ 100 chars |
+| `variant`, `testLevel`, `tier`, `automation` | ≤ 20 chars |
+| `subjects[].sourcePath`, `subjects[].unitId` | ≤ 500 chars |
+| `executor` | `machine`, `human` |
+| `origin` | `ai`, `user` |
+| `gate` | `smoke`, `crud`, `ui-flow`, `unit` |
+| `layer` | `app`, `data` |
+| `priority` | `P1`, `P2`, `P3` |
+| `riskTier` | `HIGH`, `MEDIUM`, `LOW` |
 
 ## UI/UX flow items
 
@@ -145,7 +169,13 @@ clarification is recorded in that document (see the insert mapping).
   "unitId": "express-route:POST /auth/signin",
   "sourceRef": "src/server/routes/auth.ts:34",
   "fenceRef": "[SCOPE 090 / T003]",
+  "subjects": [
+    { "sourcePath": "src/server/routes/auth.ts", "sourceLine": 34, "unitId": "express-route:POST /auth/signin", "role": "primary" }
+  ],
+  "executor": "machine",
+  "origin": "ai",
   "gate": "smoke",
+  "layer": "app",
   "variant": "negative",
   "parentId": "TC-AUTH-001",
   "priority": "P1",
@@ -198,7 +228,13 @@ clarification is recorded in that document (see the insert mapping).
   "unitId": "drizzle-table:timeentries",
   "sourceRef": "src/server/db/schema/timeentries.ts:8",
   "fenceRef": "[SCOPE 041 / T009]",
+  "subjects": [
+    { "sourcePath": "src/server/db/schema/timeentries.ts", "sourceLine": 8, "unitId": "drizzle-table:timeentries", "role": "primary" }
+  ],
+  "executor": "machine",
+  "origin": "ai",
   "gate": "crud",
+  "layer": "app",
   "variant": "happy",
   "parentId": null,
   "priority": "P1",
@@ -255,7 +291,14 @@ clarification is recorded in that document (see the insert mapping).
   "unitId": "ui-flow-edge:/login->/dashboard",
   "sourceRef": "src/client/routes/login.tsx:44",
   "fenceRef": "[SCOPE 090 / T005]",
+  "subjects": [
+    { "sourcePath": "src/client/routes/login.tsx", "sourceLine": 44, "unitId": "ui-flow-edge:/login->/dashboard", "role": "primary" },
+    { "sourcePath": "src/client/routes/dashboard.tsx", "unitId": "ui-route:/dashboard", "role": "secondary" }
+  ],
+  "executor": "machine",
+  "origin": "ai",
   "gate": "ui-flow",
+  "layer": "app",
   "variant": "happy",
   "parentId": null,
   "priority": "P1",
@@ -337,6 +380,11 @@ and teardown rolls back.
   "unitId": "drizzle-table:timeentries",
   "sourceRef": "src/server/db/schema/timeentries.ts:8",
   "fenceRef": "[SCOPE 041 / T009]",
+  "subjects": [
+    { "sourcePath": "src/server/db/schema/timeentries.ts", "sourceLine": 8, "unitId": "drizzle-table:timeentries", "role": "primary" }
+  ],
+  "executor": "machine",
+  "origin": "ai",
   "gate": "crud",
   "layer": "data",
   "variant": "negative",
@@ -390,7 +438,7 @@ and teardown rolls back.
 ## wxKanban insert mapping (Phase 6)
 
 Items are filed into wxKanban through the orchestrator MCP tools. File clarifications **first**,
-then one task per item, then link each task to its spec, then upsert the plan/report docs.
+then the whole suite in one `project_upsert_test_plan` call, then upsert the plan/report docs.
 
 1. **Clarifications → the project's `testplanFindings` document** (`mcp__wxkanban__project_upsert_document`,
    `doctype: "testplanFindings"`, titled `Test plan findings: <scope>`, Clarifications section).
@@ -398,28 +446,32 @@ then one task per item, then link each task to its spec, then upsert the plan/re
    clarification is recorded there. Record it, store `<document id>#CLAR-<nn>` in the
    clarification's `feedbackRef`, and set the item's `clarificationId` to match. Never send a
    clarification to `project_submit_feedback`: that queue is for defects in wxKanban itself.
-2. **One task per item → `mcp__wxkanban__project_create_task`:**
+2. **The whole suite → one `mcp__wxkanban__project_upsert_test_plan` call** (SCOPE-111). Items are
+   stored as test items, not as tasks. Matching is on the immutable `itemKey`, so a re-run updates
+   in place and keeps accumulated results and signoffs.
 
-   | Item field | Task field |
+   | Item field | Filed as |
    |---|---|
-   | `id` + `title` | `title` → `"[TC-AUTH-001-N1] POST /auth/signin returns 401 …"` |
-   | `steps`, `preconditions`, `testData`, `flow`, `postconditions` | task body — rendered as the Markdown block below |
-   | `requirementId` | linked FR (see step 3) |
-   | `priority` | task priority (`P1`→high, `P2`→medium, `P3`→low) |
-   | `gate` + `tier` | labels/metadata (`gate:crud`, `tier:crud-nonprod`) |
-   | `tags` + `variant` | labels |
-   | `automation` | label `auto:<value>` |
-   | `result.status` | task status on re-sync (`pass`→done, `fail`→blocked) |
+   | `id` | `itemKey` |
+   | `title`, `executor`, `origin`, `gate`, `layer`, `variant`, `priority`, `riskTier`, `testLevel`, `tier`, `automation` | the field of the same name |
+   | `requirementId`, `specRef`, `fenceRef`, `automationRef` | the field of the same name; leave a `null` one out |
+   | `preconditions`, `testData`, `steps`, `flow`, `postconditions`, `exemptions` | keys of the `detail` object |
+   | `subjects` | `subjects` |
 
-3. **Link each task to its spec → `mcp__wxkanban__project_link_task_to_spec`** on the owning
-   spec `NNN` (from `specRef` / `requirementId`).
+   `itemKey`, `title`, `executor`, `gate` and `detail` are required on every filed item. The other
+   record fields (`unitId`, `sourceRef`, `parentId`, `blockedReason`, `clarificationId`, `rationale`,
+   `tags`, `result`, and the database extension keys) stay in `test-items.json`; put any of them a
+   tester needs inside `detail`.
+3. **Task rows are optional.** Create one with `mcp__wxkanban__project_create_task` only as a
+   cross-reference a person asked for, and link it with `mcp__wxkanban__project_link_task_to_spec`.
+   A task is never where an item's steps or results are kept.
 4. **Plan / report / signoff docs → `mcp__wxkanban__project_upsert_document`** with a non-empty
-   `doctype` (e.g. `test-plan`, `test-report`, `signoff`).
+   `doctype` (e.g. `testplan`, `testreport`, `signoff`).
 
 Never file an item whose `requirementId` **and** `clarificationId` are both `null` — it has no
 provenance. File the clarification first.
 
-## Markdown rendering (for TEST-PLAN.md and the task body)
+## Markdown rendering (for TEST-PLAN.md)
 
 Deterministic projection of the record — same field order every time:
 
@@ -484,3 +536,6 @@ Refuse to hand over the artifacts until all of these hold:
 12. Every integrity constraint enforced **only** in application code is recorded as a FINDING in
     the project's `testplanFindings` document (never `project_submit_feedback`) and never written
     up as a passing `data`-layer test.
+13. Every item carries `executor` (`machine` or `human`) and `origin`, and a non-empty `subjects`
+    whose every `sourcePath` is repository-relative with no line suffix; every value is within the
+    **Filing limits** table, so the one filing call is not refused.

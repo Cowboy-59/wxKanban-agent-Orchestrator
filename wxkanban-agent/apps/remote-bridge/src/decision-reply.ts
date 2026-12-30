@@ -84,7 +84,8 @@ export function decisionReplyFor(root: string, text: string): DecisionReply | un
 export function nodeRunner(root: string): Runner {
   return (script, args) =>
     new Promise((resolve) => {
-      execFile(process.execPath, [join(root, "_wxAI", "askgate", script), ...args, "--root", root], { cwd: root }, (err, stdout, stderr) => {
+      // Feedback 8a2b439a (triage 2026-12-25 G04): no console window on Windows for a background launch.
+      execFile(process.execPath, [join(root, "_wxAI", "askgate", script), ...args, "--root", root], { cwd: root, windowsHide: true }, (err, stdout, stderr) => {
         const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
         resolve({ code, stdout: String(stdout), stderr: String(stderr) });
       });

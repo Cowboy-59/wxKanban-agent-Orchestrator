@@ -34,7 +34,7 @@ export function pruneAuditLogs(...) { ... }
 **Workflow:**
 
 - Run `wxkanban-agent implement <scope>/<task>` to add or modify code.
-- Run `wxkanban-agent auditfences` before pushing — exit 0 means clean.
+- Run `node wxkanban-agent/apps/command-gateway/bin/wxai.mjs auditfences` before pushing — exit 0 means clean. (A bare `wxkanban-agent` works only where it is on PATH.)
 - If you see un-fenced code, that is evidence the change was made outside
   the orchestrator. Remediate by routing the change through `implement`.
 

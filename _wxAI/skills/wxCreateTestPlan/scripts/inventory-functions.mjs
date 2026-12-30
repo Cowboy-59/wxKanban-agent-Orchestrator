@@ -2,7 +2,7 @@
 /**
  * inventory-functions.mjs — deterministic callable-unit inventory for the wxCreateTestPlan skill.
  *
- * Walks the TypeScript AST of a source tree and emits every unit a test could target:
+ * Walks the TypeScript / JavaScript AST of a source tree and emits every unit a test could target:
  * exported functions, exported const arrow functions, class methods, internal helpers, Drizzle
  * `pgTable(...)` definitions, and — critically for wxKanban — Express `router.<verb>(...)` route
  * registrations (and MCP `registerTool(...)` sites where present), which live as call sites inside
@@ -17,11 +17,11 @@
  *   --out <file>   JSON output path. Default: <root>/tests/inventory.json
  *   --md <file>    Markdown output path. Omit to skip.
  *   --quiet        suppress the stdout summary
- *   --allow-empty  do not hard-stop when the tree holds no TypeScript (see below)
+ *   --allow-empty  do not hard-stop when the tree holds no TypeScript or JavaScript (see below)
  *
  * Resolves `typescript` from the target package first, then this repo's root.
  *
- * STACK SCOPE: TypeScript only. On any other stack (C#/.NET, Python, Java, …) this exits 3 and
+ * STACK SCOPE: TypeScript and JavaScript only. On any other stack (C#/.NET, Python, Java, …) this exits 3 and
  * names what it found — it must never emit an empty-but-valid inventory, because the phases
  * downstream cannot tell that apart from a codebase that genuinely has nothing in it. See
  * `_wxAI/adapters/` for the per-stack substitutes.
@@ -56,15 +56,31 @@ const allowEmpty = flag('allow-empty');
 // ---------------------------------------------------------------------------- file walk
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', '.next', 'drizzle-out', '.git', 'coverage', '__pycache__']);
-const SKIP_FILE = /\.(test|spec|d)\.ts$/;
+// Feedback 952aaadc / 8b530253 / 5ca6e52c (triage 2026-12-25 G59): JavaScript sources are read too.
+// A project written in `.js` / `.mjs` used to be inventoried as if it held nothing, or held only
+// its few `.ts` files, and the plan built on that read as complete.
+const SOURCE_FILE = /\.(ts|mts|cts|tsx|js|mjs|cjs|jsx)$/;
+const SKIP_FILE = /\.(test|spec)\.(ts|mts|cts|tsx|js|mjs|cjs|jsx)$|\.d\.(ts|mts|cts)$/;
+const JS_FILE = /\.(js|mjs|cjs|jsx)$/;
+const TS_TWINS = ['.ts', '.tsx', '.mts', '.cts'];
 
 function walk(dir, acc = []) {
-  for (const entry of readdirSync(dir)) {
+  const entries = readdirSync(dir);
+  const names = new Set(entries);
+  for (const entry of entries) {
     if (SKIP_DIRS.has(entry)) continue;
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) walk(full, acc);
-    else if (/\.(ts|mts|tsx)$/.test(entry) && !SKIP_FILE.test(entry)) acc.push(full);
+    else if (SOURCE_FILE.test(entry) && !SKIP_FILE.test(entry)) {
+      // A `.js` file beside a TypeScript file of the same name is that file's compiled output.
+      // Reading both would list every unit twice.
+      if (JS_FILE.test(entry)) {
+        const stem = entry.replace(JS_FILE, '');
+        if (TS_TWINS.some((ext) => names.has(stem + ext))) continue;
+      }
+      acc.push(full);
+    }
   }
   return acc;
 }
@@ -105,7 +121,7 @@ if (files.length === 0 && !allowEmpty) {
     .join(', ');
   console.error(
     `inventory: no supported source files found under "${rootArg}".\n` +
-      '  This extractor targets TypeScript (Express routes, Drizzle tables, MCP tools).\n' +
+      '  This extractor targets TypeScript and JavaScript (Express routes, Drizzle tables, MCP tools).\n' +
       `  Found instead: ${census || 'nothing'}.\n` +
       '  Pick the adapter for the stack this project declares in stack.md:\n' +
       '    _wxAI/adapters/\n' +
@@ -707,7 +723,7 @@ if (outMd) {
 // than stops — but it must not pass silently, because a plan built on zero units is worthless.
 if (units.length === 0) {
   console.error(
-    `inventory: WARNING — parsed ${files.length} TypeScript file(s) under "${rootArg}" but ` +
+    `inventory: WARNING — parsed ${files.length} source file(s) under "${rootArg}" but ` +
       'classified 0 callable units.\n' +
       '  Do not plan against this inventory until you have established why. Check that --root ' +
       'points at implementation code rather than types/re-exports.',

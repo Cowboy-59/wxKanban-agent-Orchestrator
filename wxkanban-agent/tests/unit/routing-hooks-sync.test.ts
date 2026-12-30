@@ -5,7 +5,10 @@ import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { spawnSync } from "child_process";
 import {
+  ENGINE_MARKER_REL,
+  ensureEngineHooksForKitVersion,
   ensureRoutingHooksForKitVersion,
+  resetEngineHooksSyncForTests,
   resetRoutingHooksSyncForTests,
   ROUTING_MARKER_REL,
 } from "../../core/orchestrator/routing-hooks-sync";
@@ -67,3 +70,33 @@ describe("ensureRoutingHooksForKitVersion", () => {
   });
 });
 // [SCOPE 143 / T026] END
+
+// [SCOPE 093 / T012] BEGIN — the Context Engine hooks arrive with a kit install or upgrade (FR-015)
+describe("ensureEngineHooksForKitVersion", () => {
+  function engineProject(kitVersion: string): string {
+    const root = mkdtempSync(join(tmpdir(), "engine-sync-"));
+    dirs.push(root);
+    cpSync(resolve(REPO_ROUTING, "..", "engine"), join(root, "_wxAI", "engine"), { recursive: true });
+    writeFileSync(join(root, ".wxkanban-project.json"), JSON.stringify({ kitVersion }));
+    resetEngineHooksSyncForTests();
+    return root;
+  }
+
+  it("registers the engine hooks once per kit version and leaves the off switch alone", () => {
+    const root = engineProject("1.7.126");
+    mkdirSync(join(root, ".wxai"));
+    writeFileSync(join(root, ".wxai", "engine.json"), '{"engine":"off"}');
+    expect(ensureEngineHooksForKitVersion(root)).toEqual({ ran: true, reason: "installed" });
+    expect(Object.keys(hooksOf(root)).sort()).toEqual(["PostToolUse", "PreCompact", "PreToolUse", "SessionStart", "Stop"]);
+    expect(JSON.parse(readFileSync(join(root, ENGINE_MARKER_REL), "utf-8")).kitVersion).toBe("1.7.126");
+    expect(readFileSync(join(root, ".wxai", "engine.json"), "utf-8")).toBe('{"engine":"off"}');
+    resetEngineHooksSyncForTests();
+    expect(ensureEngineHooksForKitVersion(root).reason).toBe("already-synced");
+  });
+
+  it("does nothing for a kit without the engine", () => {
+    resetEngineHooksSyncForTests();
+    expect(ensureEngineHooksForKitVersion(project("1.7.90")).reason).toBe("no-routing-kit");
+  });
+});
+// [SCOPE 093 / T012] END

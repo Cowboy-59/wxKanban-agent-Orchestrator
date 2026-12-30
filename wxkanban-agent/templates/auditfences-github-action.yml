@@ -23,4 +23,4 @@ jobs:
         run: npm ci
 
       - name: Run auditfences (strict)
-        run: npx wxkanban-agent auditfences --strict
+        run: node wxkanban-agent/apps/command-gateway/bin/wxai.mjs auditfences --strict

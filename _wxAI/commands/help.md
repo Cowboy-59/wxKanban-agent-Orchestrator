@@ -90,5 +90,6 @@ flowchart TD
 - cwConversionScope — Clarion conversion stage 2 (turn the converted artifacts into Scope-of-Project docs, BuildScope-style + resumable, Clarion-aware gap-pass; Design stage)
 - vbConversion — Visual Basic 6 conversion stage 1 (.vbp/.frm/.bas/.cls source → readable Markdown under pre-convert/ + regenerated forms + reconstructed DB model; Design stage)
 - vbConversionScope — Visual Basic 6 conversion stage 2 (turn the converted artifacts into Scope-of-Project docs, BuildScope-style + resumable, VB6-aware gap-pass; Design stage)
+- Context Engine — keeps a session's context small; on by default. `node _wxAI/engine/cli.mjs status | weekly | on | off | wipe`; for every repo: `node _wxAI/engine/install-global.mjs`. See `_wxAI/rules/context-engine.md`
 
 > For details on each command, see the full help.md or run `wxHelp <command>`.

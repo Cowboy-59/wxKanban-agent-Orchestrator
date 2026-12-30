@@ -6,6 +6,7 @@ import { buildChildEnv } from "./child-env"; // [SCOPE 102 / T014]
 // [SCOPE 102 / T003] BEGIN — BridgeSession: owns a driveable headless Claude session
 // MODIFIED-BY: [SCOPE 137 / T010] — the session runs with WXAI_UNATTENDED=1 and WXAI_REMOTE=1 so the Change Impact hook treats it as unattended
 // MODIFIED-BY: [SCOPE 149 / T007] — an optional handoff-turn guard, registered as a PreToolUse hook with no matcher (FR-007)
+// MODIFIED-BY: [SCOPE 093 / T030] — an activity count for the clean restart; a session stopped on purpose reports no stream error
 // Wraps the Agent SDK `query()` with a push-based input queue (so the room can feed
 // new user messages over time), routes the output stream to typed handler callbacks,
 // and exposes interrupt/stop/resume. Runs in bypassPermissions so native prompts never
@@ -106,7 +107,14 @@ export class BridgeSession {
 
   /** Feed a message from the room into the session (starts a turn when idle, steers when running). */
   send(text: string): void {
+    this.moves++; // [SCOPE 093 / T030]
     this.input.push(text);
+  }
+
+  // [SCOPE 093 / T030] Counts messages sent and messages of a running turn: unchanged over a while means no turn began.
+  private moves = 0;
+  get activity(): number {
+    return this.moves;
   }
 
   async start(): Promise<void> {
@@ -172,6 +180,7 @@ export class BridgeSession {
         this.route(msg);
       }
     } catch (err) {
+      if (!this.running) return; // [SCOPE 093 / T030] stopped on purpose: its closing stream is no error
       this.handlers.onError(`session stream error — ${(err as Error).message}`);
     } finally {
       this.running = false;
@@ -179,6 +188,7 @@ export class BridgeSession {
   }
 
   private route(msg: SDKMessage): void {
+    if (isTurnMessage(msg)) this.moves++; // [SCOPE 093 / T030]
     if (msg.type === "system") {
       const init = msg as Extract<SDKMessage, { type: "system" }>;
       const sid = readSessionId(init);
@@ -254,6 +264,13 @@ interface RawStreamEvent {
   delta?: { type?: string; text?: string };
   content_block?: { type?: string; name?: string; input?: unknown };
 }
+
+// [SCOPE 093 / T030] BEGIN — a message that only a running turn sends; notices that trail a finished turn are not
+function isTurnMessage(msg: SDKMessage): boolean {
+  if (msg.type === "system") return (msg as { subtype?: string }).subtype === "init";
+  return msg.type === "assistant" || msg.type === "user" || msg.type === "stream_event";
+}
+// [SCOPE 093 / T030] END
 
 function readSessionId(msg: Extract<SDKMessage, { type: "system" }>): string | undefined {
   const holder = msg as unknown as { session_id?: unknown };

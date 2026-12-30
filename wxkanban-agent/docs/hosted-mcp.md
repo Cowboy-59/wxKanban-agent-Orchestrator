@@ -16,7 +16,7 @@ v0.3.x, see [hosted-mcp-migration.md](./hosted-mcp-migration.md).
   "activeScope": "027",
   "kit": {
     "mcpBaseUrl": "https://mcp.wxperts.com",
-    "apiToken": "9bB7UUaP0FebtuVsib999l4WB0Eplf2dfZJ6DF2njS0",
+    "apiToken": "EXAMPLE_TOKEN_NOT_A_REAL_SECRET_xxxxxxxxxxx",
     "projectId": "01926a90-…"
   }
 }
@@ -29,7 +29,7 @@ to `.gitignore` — the `kit.apiToken` field is a secret.
 
 ```bash
 MCP_BASE_URL=https://mcp.wxperts.com
-WXKANBAN_API_TOKEN=9bB7UUaP0FebtuVsib999l4WB0Eplf2dfZJ6DF2njS0
+WXKANBAN_API_TOKEN=EXAMPLE_TOKEN_NOT_A_REAL_SECRET_xxxxxxxxxxx
 WXKANBAN_PROJECT_ID=01926a90-…
 ```
 
@@ -58,7 +58,7 @@ the output of `crypto.randomBytes(32).toString('base64url')`. It carries **no
 issuing environment, not the token string. Example:
 
 ```
-9bB7UUaP0FebtuVsib999l4WB0Eplf2dfZJ6DF2njS0
+EXAMPLE_TOKEN_NOT_A_REAL_SECRET_xxxxxxxxxxx
 ```
 
 The kit's HTTP client (`core/http/mcp-client.ts`) rejects obviously-malformed
@@ -97,7 +97,7 @@ the next call; there is no propagation delay.
 Every request to a non-`/health` route must carry:
 
 ```
-Authorization: Bearer 9bB7UUaP0FebtuVsib999l4WB0Eplf2dfZJ6DF2njS0
+Authorization: Bearer EXAMPLE_TOKEN_NOT_A_REAL_SECRET_xxxxxxxxxxx
 ```
 
 Every response carries `X-Request-Id` (also written to the audit row's

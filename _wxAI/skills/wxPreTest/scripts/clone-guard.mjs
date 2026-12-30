@@ -214,7 +214,9 @@ async function dropForScope(client, scope) {
  * production rejects.
  */
 function runCloneScript(name) {
+  // Feedback 8a2b439a (triage 2026-12-25 G04): no console window on Windows for a background launch.
   const res = spawnSync(process.execPath, [CLONE_SCRIPT, '--create', '--name', name], {
+    windowsHide: true,
     encoding: 'utf8',
   });
   if (res.stdout) process.stdout.write(res.stdout);

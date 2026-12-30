@@ -51,7 +51,7 @@ import { ensureCockpitUpToDate } from '../../../core/orchestrator/cockpit-refres
 // nothing is overwritten here). Best-effort, throttled, silent in the author
 // repo. See core/orchestrator/kit-update-check.ts.
 import { ensureKitUpToDate } from '../../../core/orchestrator/kit-update-check';
-import { ensureRoutingHooksForKitVersion, ensureSessionFeedHookForKitVersion } from '../../../core/orchestrator/routing-hooks-sync'; // [SCOPE 143 / T026], [SCOPE 155 / T002]
+import { ensureEngineHooksForKitVersion, ensureRoutingHooksForKitVersion, ensureSessionFeedHookForKitVersion } from '../../../core/orchestrator/routing-hooks-sync'; // [SCOPE 143 / T026], [SCOPE 155 / T002], [SCOPE 093 / T012]
 
 interface ProjectConfig {
 	projectId: string;
@@ -361,6 +361,7 @@ async function main(): Promise<void> {
 		ensureKitUpToDate();
 		ensureRoutingHooksForKitVersion(); // [SCOPE 143 / T026] first run after a kit upgrade
 		ensureSessionFeedHookForKitVersion(); // [SCOPE 155 / T002] first run after a kit upgrade
+		ensureEngineHooksForKitVersion(); // [SCOPE 093 / T012] last, so the engine's entries stay after the others
 		printAvailableCommands(context.customCommands);
 		return;
 	}

@@ -299,6 +299,19 @@ export function setUpRescueTokens(projectRoot: string, skip: boolean): string[] 
 }
 // [SCOPE 153 / T006] END
 
+// [SCOPE 093 / T012] BEGIN — register the Context Engine hooks on a kit install (FR-015)
+/** Best effort, never fatal. A project whose kit has no `_wxAI/engine/` gets no line. */
+export function setUpContextEngine(projectRoot: string): string[] {
+  const installer = join(projectRoot, "_wxAI", "engine", "install-hook.mjs");
+  if (!existsSync(installer)) return [];
+  const result = spawnSync(process.execPath, [installer, "--root", projectRoot], { encoding: "utf-8", windowsHide: true, timeout: 15_000 });
+  if (result.status !== 0) {
+    return [`  context engine: NOT installed — ${(result.stderr || result.error?.message || "unknown error").trim()}`];
+  }
+  return [`  context engine: ${(result.stdout || "installed").trim()}`];
+}
+// [SCOPE 093 / T012] END
+
 export function handleKitConfigureCommand(args: KitConfigureArgs): KitConfigureResult {
   const mcpUrl = args.mcpUrl ?? "https://mcp.wxperts.com";
   const projectRoot = args.projectRoot ?? process.cwd();
@@ -354,7 +367,9 @@ export function handleKitConfigureCommand(args: KitConfigureArgs): KitConfigureR
     const sessionDefaults = setUpSessionDefaults(projectRoot, args.noSessionDefaults === true);
     // [SCOPE 153 / T006] MODIFIED-BY — best-effort, never fatal to kit:configure
     const rescueTokens = setUpRescueTokens(projectRoot, args.noRescueTokens === true);
-    const extraLines = [...forwarding, ...sessionDefaults, ...rescueTokens];
+    // [SCOPE 093 / T012] MODIFIED-BY — after the other hook installers, so the engine's entries stay last
+    const contextEngine = setUpContextEngine(projectRoot);
+    const extraLines = [...forwarding, ...sessionDefaults, ...rescueTokens, ...contextEngine];
     return {
       exitCode: 0,
       writtenTo: written,

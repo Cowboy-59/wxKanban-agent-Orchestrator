@@ -3,7 +3,8 @@ import { spawn } from 'child_process';
 // Helper to run the /wxAI-pipeline command and capture output
 async function runPipelineCommand(command: string, args: string[]): Promise<{ success: boolean; output: string }> {
   return new Promise((resolve) => {
-    const proc = spawn(command, args, { shell: true });
+    // Feedback 8a2b439a (triage 2026-12-25 G04): no console window on Windows for a background launch.
+    const proc = spawn(command, args, { shell: true, windowsHide: true });
     let output = '';
     proc.stdout.on('data', (data) => {
       output += data.toString();

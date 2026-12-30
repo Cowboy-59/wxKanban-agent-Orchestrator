@@ -56,6 +56,14 @@ export interface ScanOptions {
 
 import { loadGitignore, type GitignoreMatcher } from "./gitignore-matcher";
 
+// Feedback f25d5856 / 1a44a0ca (triage 2026-12-25 G12b): source languages the audit has no reader
+// for. A file named on the command line with one of these endings gets an UNSUPPORTED_FILE_TYPE
+// warning. An ending that gains a LANGUAGE_MATRIX entry is audited as usual and never warned about.
+const UNAUDITED_SOURCE_EXTS = new Set([
+  ".kt", ".kts", ".cs", ".rs", ".java", ".go", ".swift", ".py", ".rb", ".php",
+  ".c", ".h", ".cpp", ".hpp", ".m", ".mm", ".scala", ".dart", ".vb", ".fs",
+]);
+
 const DEFAULT_IGNORE = new Set([
   "node_modules",
   ".git",
@@ -228,6 +236,18 @@ export function scanTree(opts: ScanOptions): AuditResult {
       } catch {
         continue;
       }
+      // Feedback f25d5856 / 1a44a0ca (triage 2026-12-25 G12b): a named source file in a language the
+      // audit cannot read is said so, in place of a silent skip that reads as a clean result.
+      const namedExt = extname(abs).toLowerCase();
+      if (!LANGUAGE_MATRIX[namedExt] && UNAUDITED_SOURCE_EXTS.has(namedExt)) {
+        findings.push({
+          severity: "warning",
+          code: "UNSUPPORTED_FILE_TYPE",
+          file: rel,
+          message: `not audited: the fence audit cannot read ${namedExt} files yet, so this file was not checked`,
+        });
+        continue;
+      }
       visitFile(abs, rel);
     }
   } else {
@@ -324,7 +344,9 @@ function stripMarkdownCodeBlocks(body: string): string {
  * (SCOPE-118 open question 1), and holding the gate red on them would defeat
  * the gate's purpose without fixing anything.
  */
-const DEFERRED_CODES = new Set(["UNKNOWN_TASK", "UNKNOWN_MODIFIER_TASK"]);
+// Feedback f25d5856 / 1a44a0ca (triage 2026-12-25 G12b): UNSUPPORTED_FILE_TYPE stays a warning under
+// --strict. The project cannot fix it, so it must be seen without holding the gate red.
+const DEFERRED_CODES = new Set(["UNKNOWN_TASK", "UNKNOWN_MODIFIER_TASK", "UNSUPPORTED_FILE_TYPE"]);
 
 export function promoteWarningsToErrors(result: AuditResult): AuditResult {
   const findings = result.findings.map((f) =>

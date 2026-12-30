@@ -1,6 +1,6 @@
 import { execFile } from "child_process";
-import { readFileSync, writeFileSync } from "fs";
-import { join } from "path";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { dirname, join } from "path";
 
 // [SCOPE 154 / T004] BEGIN — skip cascade via scope-impact.mjs (FR-003, SCOPE-132 FR-094)
 // MODIFIED-BY: [SCOPE 154 / T007] — adds UnitRunRecord/recordUnitOutcome, the per-unit done/failed/parked line
@@ -37,7 +37,8 @@ export function nodeScopeImpactRunner(root: string): ScopeImpactRunner {
       execFile(
         process.execPath,
         [join(root, "_wxAI", "impact", "scope-impact.mjs"), scopeNum, "--json"],
-        { cwd: root },
+        // Feedback 8a2b439a (triage 2026-12-25 G04): no console window on Windows for a background launch.
+        { cwd: root, windowsHide: true },
         (err, stdout) => {
           if (err && !stdout) {
             reject(err);
@@ -167,9 +168,29 @@ export interface AutopilotRunState {
 /** Reuses the docs/GOD-State*.json shape/location convention (T004), under its own file name. */
 export const AUTOPILOT_STATE_PATH = "docs/GOD-State-Autopilot.json";
 
+// Feedback 90024a27 (triage 2026-12-25 G127): a project may spell its folder "Docs" on a disk that
+// tells "Docs" from "docs". Each folder in the state path is matched to the one already there,
+// whatever its case; only a folder that does not exist at all keeps the spelling given.
+export function resolveAutopilotStateFile(root: string, path: string = AUTOPILOT_STATE_PATH): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  const file = parts.pop() ?? "";
+  let dir = root;
+  for (const part of parts) {
+    let name = part;
+    try {
+      const names = readdirSync(dir);
+      if (!names.includes(part)) name = names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part;
+    } catch {
+      // the folder is not there yet; saveAutopilotState creates it
+    }
+    dir = join(dir, name);
+  }
+  return join(dir, file);
+}
+
 export function loadAutopilotState(root: string, path: string = AUTOPILOT_STATE_PATH): AutopilotRunState {
   try {
-    const parsed = JSON.parse(readFileSync(join(root, path), "utf8")) as Partial<AutopilotRunState>;
+    const parsed = JSON.parse(readFileSync(resolveAutopilotStateFile(root, path), "utf8")) as Partial<AutopilotRunState>;
     return {
       mode: "autopilot",
       skips: Array.isArray(parsed.skips) ? parsed.skips : [],
@@ -187,8 +208,19 @@ export function loadAutopilotState(root: string, path: string = AUTOPILOT_STATE_
   }
 }
 
-export function saveAutopilotState(root: string, state: AutopilotRunState, path: string = AUTOPILOT_STATE_PATH): void {
-  writeFileSync(join(root, path), JSON.stringify(state, null, 2), "utf8");
+// Feedback 90024a27 (triage 2026-12-25 G127): the run state is a record, so a failed write must not
+// end the Project Agent. The folder is created when missing; a write that still fails is reported
+// on stderr and by the `false` result, and the run goes on.
+export function saveAutopilotState(root: string, state: AutopilotRunState, path: string = AUTOPILOT_STATE_PATH): boolean {
+  const file = resolveAutopilotStateFile(root, path);
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(state, null, 2), "utf8");
+    return true;
+  } catch (err) {
+    process.stderr.write(`[autopilot] run state not saved (${file}): ${err instanceof Error ? err.message : String(err)}\n`);
+    return false;
+  }
 }
 
 /**

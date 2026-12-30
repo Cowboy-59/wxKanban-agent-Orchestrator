@@ -89,8 +89,10 @@ vi.mock("../../apps/remote-bridge/src/autopilot-schedule", () => ({
 const runnerCalls = vi.hoisted(() => [] as string[]);
 vi.mock("../../apps/remote-bridge/src/autopilot-unit-runner", () => ({
   createAutopilotUnitRunner: (opts: { mcpUrl: string; mcpToken: string }) => {
-    expect(opts.mcpUrl).toBe("https://mcp.test");
-    expect(opts.mcpToken).toBe("tok");
+    // [SCOPE 148 / T017] A Worker is given the run's relay and its secret, never the bound token (FR-016).
+    expect(opts.mcpUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(opts.mcpToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(opts.mcpToken).not.toBe("tok");
     return async (
       unit: { num: string },
       ctx: { resolveGate: (scopeNum: string, question: string) => Promise<{ decision: string; ledgerId: string } | undefined> },

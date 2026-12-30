@@ -70,6 +70,7 @@ import {
   type UnitRunRecord,
 } from "./autopilot-skip"; // [SCOPE 154 / T005, T004]
 import { McpTokenHolder } from "./mcp-token"; // [SCOPE 148 / T012]
+import { startMcpRelay, workerMcpSource, type McpRelay } from "./mcp-relay"; // [SCOPE 148 / T017]
 import { startOutboxDrain } from "./outbox"; // SPEC-142 / T010
 import { decisionReplyFor, handleDecisionReply, nodeRunner } from "./decision-reply"; // [SCOPE 142 / T025]
 import { defaultApproverLookup, handleHumanDecision, httpApproverLookup, type ApproverLookup, type HumanDecisionOutcome } from "./decision-reply"; // [SCOPE 144 / T010]
@@ -105,6 +106,7 @@ import type { SessionSummaryState } from "./session-summary"; // [SCOPE 165 / T0
 import { knowledgeRoomLine, PROJECT_KNOWLEDGE_MS, publishProjectKnowledge } from "./project-knowledge-docs"; // [SCOPE 163 / T008]
 import { formatQuestionPush, KainPresence, RoomSummary, shouldPushQuestion, type ChoiceQuestion } from "./kain-forward"; // [SCOPE 163 / T009]
 import type { StatusMemory, StatusQuestion } from "./status-summary"; // [SCOPE 159 / T023]
+import { EngineRestart } from "./engine-restart"; // [SCOPE 093 / T030]
 
 // [SCOPE 134 / T018] One yes/no parser, used by BOTH the operator-initiated push
 // confirmation and the agent-initiated gate. It was inline in resolvePendingPush; two
@@ -149,6 +151,7 @@ const STATUS_REFRESH_MS = 2_000; // [SCOPE 159 / T023] how often the status memo
 // MODIFIED-BY: [SCOPE 163 / T008] — keeps the Application and Features documents and the capability index current, on connect and on a timer (FR-007)
 // MODIFIED-BY: [SCOPE 102 / T015] — concise mode posts no tool lines; they reach the room only under VERBOSE (Amendment C)
 // MODIFIED-BY: [SCOPE 163 / T009] — keeps a masked rolling summary of its room posts for K.A.I.N.'s STATUS and posts a waiting question with choices at once while K.A.I.N. is connected (FR-008, Amendment B)
+// MODIFIED-BY: [SCOPE 093 / T030] — after a turn that ended well, carries out the Context Engine's restart request (engine-restart.ts, FR-025)
 // Outbound relay (session -> room) is the handler set passed to BridgeSession; inbound
 // routing (room -> session) is onRoomMessage. Connect announce on first 'connected'
 // (FR-002), disconnect notice on shutdown (FR-009). Concise by default: assistant text
@@ -220,6 +223,8 @@ export class RemoteBridge {
   private readonly parkedAutopilotQuestions: AutopilotQuestion[] = [];
   private autopilotRunUnits?: PipelineUnit[];
   private autopilotRunCurrent?: string;
+  // Feedback 90024a27 (triage 2026-12-25 G127): the "run state not saved" room line goes out once.
+  private autopilotStateSaveWarned = false;
   private readonly autopilotRunOutcomes = new Map<string, string>();
   private readonly autopilotRequeued = new Set<string>();
   private readonly autopilotRequeueWhenParked = new Set<string>();
@@ -656,6 +661,19 @@ export class RemoteBridge {
     return dropped > 0 ? `${notice} — ${dropped} held message(s) dropped, resend if still wanted` : notice;
   }
 
+  // [SCOPE 093 / T030] The Context Engine's clean restart: same options, fresh session (FR-025).
+  private readonly engineRestart = new EngineRestart({
+    root: () => this.opts.cwd,
+    session: () => this.session,
+    idle: () => !this.tornDown && !this.autopilotRunAbort && !this.pendingSkipCascade && !this.handoffBusy(),
+    restart: () => {
+      this.session?.stop();
+      this.startSession();
+    },
+    post: (text) => void this.post(text),
+    log: (line) => void process.stdout.write(`${line}\n`),
+  });
+
   private startSession(): void {
     // [SCOPE 149 / T007] Project-agent mode only, like the watcher: operator mode is unchanged.
     if (this.opts.projectAgentConfig && this.opts.agent) {
@@ -712,6 +730,7 @@ export class RemoteBridge {
           this.noteActivity("result", subtype);
           if (subtype !== "success") void this.post(`⚠ turn ended: ${subtype}`);
           this.afterTurn(); // [SCOPE 149 / T007]
+          if (subtype === "success" && this.opts.agent) void this.engineRestart.turnEnded(); // [SCOPE 093 / T030]
         },
         onError: (message) => {
           console.error(`[session] error: ${message}`);
@@ -1013,6 +1032,11 @@ export class RemoteBridge {
     // [SCOPE 142 / T025] A queue answer (DQ-nn) or a review verdict (KR-nnnn) is recorded here,
     // where the author is still known: the supervisor's tag was stripped above, so the session
     // could never tell the owner's answer from the supervisor's.
+    // [SCOPE 093 / T030] The answer to "ask first": only the exact words, only a checked person, never K.A.I.N.
+    if (!m.isAgent && this.engineRestart.isYes(text)) {
+      void Promise.resolve(this.checkApprover(msg)).then((who) => (who.ok ? this.engineRestart.confirmed() : void this.post(NOT_RECORDED_NOTE)));
+      return;
+    }
     // [SCOPE 144 / T010] A person's reply is checked against the Room Approvers first (FR-008).
     if (this.handleDecision(text, m.isAgent ? from : "owner", m.isAgent ? undefined : (m.authorId ?? ""))) return;
     // [SCOPE 165 / T009] The Session Line's four room commands. The sender is the room message's
@@ -1886,6 +1910,7 @@ export class RemoteBridge {
   // pipeline's production-park gate check has the scope's own FR/acceptance text to inspect.
   // MODIFIED-BY: [SCOPE 154 / T015] — "working on" post per unit, debug step feed, park lines
   // filled, and an answered parked scope re-queued once (FR-015, FR-016, FR-017)
+  // MODIFIED-BY: [SCOPE 148 / T017] — Workers reach the MCP through the relay, never with the bound token (SPEC-148 FR-016)
   private async runAutopilotPipeline(scopes: { num: string; title: string; stage: string }[]): Promise<void> {
     if (this.autopilotRunAbort) {
       void this.post("Autopilot: a run is already in progress — ignoring this go.");
@@ -1909,7 +1934,21 @@ export class RemoteBridge {
     this.autopilotRequeued.clear();
     this.autopilotRequeueWhenParked.clear();
     process.stdout.write(`[autopilot] pipeline starting — ${units.length} unit(s)\n`);
+    // [SCOPE 148 / T017] SPEC-148 FR-016: one relay for the run. A Worker calls it with the run's
+    // secret and the relay calls the MCP with the holder's current token, so a renewal (which
+    // revokes the old token) never strands a Worker and the run lasts as long as its list.
+    let relay: McpRelay | undefined;
     try {
+      if (this.tokens) {
+        try {
+          relay = await startMcpRelay({ upstream: agent.mcpUrl, tokens: this.tokens });
+        } catch (err) {
+          void this.post(
+            `⚠ Autopilot: the MCP relay could not start (${(err as Error).message.slice(0, 160)}). Workers use the connect token and lose the MCP when it is renewed or expires.`,
+          );
+        }
+      }
+      const workerMcp = workerMcpSource(agent, relay);
       // MODIFIED-BY: [SCOPE 159 / T026d] — one Worker per scope in its own worktree, in constant contact with the Manager (FR-100)
       const worktrees = new WorktreeService(this.opts.cwd);
       const monitor = new WorkerMonitor();
@@ -1955,8 +1994,8 @@ export class RemoteBridge {
           const stepRunner = (step: WorkerStep) =>
             createAutopilotUnitRunner({
               repoRoot: ctx.cwd,
-              mcpUrl: agent.mcpUrl,
-              mcpToken: agent.mcpToken,
+              mcpUrl: workerMcp.mcpUrl,
+              mcpToken: workerMcp.mcpToken,
               model: modelOf(step),
               signal: both.signal,
               step,
@@ -2048,7 +2087,12 @@ export class RemoteBridge {
           state.currentScope = next.currentScope;
           state.currentStep = next.currentStep;
           state.stepStartedAt = next.stepStartedAt;
-          saveAutopilotState(this.opts.cwd, state);
+          // Feedback 90024a27 (triage 2026-12-25 G127): an unsaved run state is said in the room
+          // once; it never ends the agent.
+          if (saveAutopilotState(this.opts.cwd, state) === false && !this.autopilotStateSaveWarned) {
+            this.autopilotStateSaveWarned = true;
+            void this.post("Autopilot: the run state file could not be saved, so the Dev Cockpit may show an old status. The run goes on.");
+          }
           // [SCOPE 154 / T015] FR-016: the room always knows which scope is being worked.
           this.autopilotRunCurrent = unit.num;
           void this.post(`Autopilot: working on SCOPE-${unit.num} — ${unit.title}.`);
@@ -2082,6 +2126,7 @@ export class RemoteBridge {
       void this.post(`Autopilot: run stopped with an error — ${(err as Error).message}`);
       process.stdout.write(`[autopilot] pipeline error: ${(err as Error).message}\n`);
     } finally {
+      await relay?.close().catch(() => undefined); // [SCOPE 148 / T017] the run's secret dies with the run
       this.autopilotRunAbort = undefined;
       this.autopilotRunUnits = undefined; // [SCOPE 154 / T015]
       this.autopilotRunCurrent = undefined; // [SCOPE 154 / T015]
@@ -2127,6 +2172,7 @@ export class RemoteBridge {
     this.handoffQueue?.stop();
     this.commandLane?.stop(); // [SCOPE 159 / T022]
     this.sessionLine?.stop(); // [SCOPE 165 / T009]
+    this.engineRestart.dispose(); // [SCOPE 093 / T030]
     if (this.statusRefresh) clearInterval(this.statusRefresh); // [SCOPE 159 / T023]
     if (this.knowledgeTimer) clearInterval(this.knowledgeTimer); // [SCOPE 163 / T008]
     try {

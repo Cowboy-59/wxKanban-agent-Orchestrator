@@ -97,8 +97,11 @@ before, and say so in one line.
     to 5 per subagent), a `moderate` task gets its own, a `heavy` one runs in the main session
   - Task subagents run one at a time. With `--cap=<n>` above 1, up to n tasks marked `[P]` that
     share no file may run in parallel; every other task runs in order
-  - After each subagent returns, the main session checks its work: run `wxkanban-agent auditfences --files <paths>`
-    on the files it touched and run the tests the task names
+  - After each subagent returns, the main session checks its work: run
+    `node wxkanban-agent/apps/command-gateway/bin/wxai.mjs auditfences --files <paths>` on the files it
+    touched and run the tests the task names. Use that path as written: it is the launcher the kit
+    installs. A bare `wxkanban-agent` works only where the operator put it on PATH, and
+    `npx wxkanban-agent` asks the public registry for a package that does not exist
   - **Escalate after two failed test cycles**: move the task up one tier and run it again with
     `node --input-type=module -e "import { escalateTask } from './_wxAI/routing/tiers.mjs'; console.log(JSON.stringify(escalateTask({ root: '.', taskid: '<Tnnn>', command: 'implement', tier: '<class>', failedTestCycles: 2 })))"`,
     which logs the escalation; a task that reaches `heavy` continues in the main session

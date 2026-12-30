@@ -7,7 +7,7 @@ import { handleKitConfigureCommand } from '../../core/orchestrator/command-handl
 const VALID_TOKEN = 'wxk_live_' + 'b'.repeat(64);
 // [SCOPE 095 / T004] The real minted format: crypto.randomBytes(32).toString('base64url')
 // → ~43 URL-safe chars, no prefix. kit:configure must accept these (it rejected them before).
-const REAL_TOKEN = '9bB7UUaP0FebtuVsib999l4WB0Eplf2dfZJ6DF2njS0';
+const REAL_TOKEN = 'EXAMPLE_TOKEN_NOT_A_REAL_SECRET_xxxxxxxxxxx';
 const VALID_PROJECT = '11111111-2222-3333-4444-555555555555';
 
 function freshRoot(): string {
@@ -165,5 +165,16 @@ describe('kit:configure sets up agent-run forwarding (SPEC-143 T026)', () => {
 		expect(r.message).not.toContain('agent runs');
 		expect(existsSync(join(home, '.wxai', 'agentrun-tokens.json'))).toBe(false);
 	});
+
+	// [SCOPE 093 / T012] BEGIN — a kit install registers the Context Engine hooks (FR-015)
+	it('registers the Context Engine hooks after the routing hooks', () => {
+		cpSync(REPO_ROUTING, join(root, '_wxAI', 'routing'), { recursive: true });
+		cpSync(join(REPO_ROUTING, '..', 'engine'), join(root, '_wxAI', 'engine'), { recursive: true });
+		const r = handleKitConfigureCommand({ token: REAL_TOKEN, projectId: VALID_PROJECT, projectRoot: root });
+		expect(r.message).toContain('Context engine hooks installed');
+		const settings = JSON.parse(readFileSync(join(root, '.claude', 'settings.json'), 'utf-8')) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+		expect(settings.hooks.SessionStart.at(-1)?.hooks[0].command).toContain('_wxAI/engine/hooks/session-start.mjs');
+	});
+	// [SCOPE 093 / T012] END
 });
 // [SCOPE 143 / T026] END
