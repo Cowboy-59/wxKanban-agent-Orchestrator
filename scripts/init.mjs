@@ -326,6 +326,21 @@ function trustSystemCertificates() {
   }
 }
 
+// [SCOPE 093 / T051] BEGIN — does the installed kit's own file list name the compiled bundle
+// The raw source goes ONLY when the kit itself placed the bundle. A dist/cli.cjs that is merely on
+// disk may be one the consumer built locally (dist/ is gitignored): pruning the source on its
+// strength left the agent and the gateway unable to start. No list, or one that cannot be read,
+// answers no.
+function kitShipsBundle() {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, '.wxai', 'kit-manifest.json'), 'utf8'));
+    return Object.hasOwn(manifest.files, 'wxkanban-agent/dist/cli.cjs');
+  } catch {
+    return false;
+  }
+}
+// [SCOPE 093 / T051] END
+
 // Remove files that newer kit versions RENAMED or REMOVED. init.mjs runs after
 // every extract (upgrade-kit calls runInit()), and it's the FRESHLY-EXTRACTED
 // copy that runs — so unlike upgrade-kit's own cleanup, this also fires on the
@@ -349,7 +364,7 @@ function cleanupStaleKitFiles() {
     'wxkanban-agent/templates/skills/wxConversionScopeFromPDF',
   ];
   // Raw TS source — only once the kit actually ships the compiled bundle.
-  const distPresent = fs.existsSync(path.join(root, 'wxkanban-agent', 'dist', 'cli.cjs'));
+  const distPresent = kitShipsBundle(); // [SCOPE 093 / T051] the kit's file list decides, not the disk
   const sourceTrees = distPresent
     ? [
         'wxkanban-agent/core',
@@ -486,6 +501,25 @@ function installRefMcp() {
   console.log(r.status === 0 ? out : `[init] Project Reference MCP not registered (${out || `exit ${r.status}`}).`);
 }
 // [SCOPE 162 / T013] END
+
+// [SCOPE 093 / T051] BEGIN — Context Engine: register the hooks on init (FR-015)
+// init.mjs is the NEW kit's copy, so this also runs on the upgrade INTO the version that ships the
+// engine, which the consumer's old upgrade-kit.mjs cannot do. Best effort: a kit without the
+// installer is a no-op, and a failure never blocks the install. The off switches are not touched.
+function installContextEngineHooks({ spawn: run = spawnSync } = {}) {
+  const installer = path.join(root, '_wxAI', 'engine', 'install-hook.mjs');
+  if (!fs.existsSync(installer)) return;
+  try {
+    const r = run(process.execPath, [installer, '--root', root], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+    console.log(r.status === 0
+      ? `[init] ${(r.stdout || 'context engine hooks installed').trim()}`
+      : `[init] Context Engine hooks not installed (${(r.stderr || r.error?.message || `exit ${r.status}`).trim()}).`);
+  } catch (err) {
+    console.log(`[init] Context Engine hooks not installed (${err?.message ?? err}).`);
+  }
+}
+// [SCOPE 093 / T051] END
+
 async function main() {
   trustSystemCertificates();
   console.log('\nwxKanban kit — install\n──────────────────────');
@@ -531,6 +565,10 @@ async function main() {
 
   // [SCOPE 137 / T017] Change Impact: the AI-edit hook (after the MCP registration it relies on).
   installChangeImpactHook();
+
+  // [SCOPE 093 / T051] BEGIN — Context Engine hooks
+  installContextEngineHooks();
+  // [SCOPE 093 / T051] END
 
   await startGateway(cfg);
 
