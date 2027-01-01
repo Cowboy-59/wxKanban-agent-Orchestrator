@@ -38,42 +38,42 @@
     {
       "name": "W1 connect, command pages",
       "find": "Register it and restart: run `/wxAI-project-init` (writes `.mcp.json`) or\n>   `node scripts/init.mjs`, then restart your AI client and approve the `wxkanban` server\n>   (Claude Code: `/mcp`).",
-      "replace": "wxcode connects this project to wxKanban. Open the project in\n>   wxcode and sign in."
+      "replace": "wxcode connects this project to wxKanban. Open the project in\n>   wxcode and sign in. Then restart the AI client and approve the `wxkanban` server (Claude\n>   Code: `/mcp`)."
     },
     {
-      "name": "W6 sign in again, command pages",
+      "name": "W6 token refused, command pages",
       "find": "a token/subscription problem; re-run\n>   `kit-configure` or renew at",
-      "replace": "a token/subscription problem; sign in\n>   again in wxcode, or renew at"
+      "replace": "a token/subscription problem. The project\n>   token of this folder was refused: install the kit again with wxcode, or renew at"
     },
     {
       "name": "W1 W6 connect, wxConversion and wxG-O-D skills",
       "find": "Register it and restart: run\n> `/wxAI-project-init` (writes `.mcp.json`) or `node scripts/init.mjs`, then restart your AI\n> client and approve the `wxkanban` server (Claude Code: `/mcp`). Only an explicit **401 /\n> subscription error** from the fetch is a token/subscription problem — re-run `kit-configure`\n> or renew at",
-      "replace": "wxcode connects this\n> project to wxKanban. Open the project in wxcode and sign in. Only an explicit **401 /\n> subscription error** from the fetch is a token/subscription problem — sign in again in wxcode,\n> or renew at"
+      "replace": "wxcode connects this\n> project to wxKanban. Open the project in wxcode and sign in. Then restart the AI client and\n> approve the `wxkanban` server (Claude Code: `/mcp`). Only an explicit **401 / subscription\n> error** from the fetch is a token/subscription problem. The project token of this folder was\n> refused: install the kit again with wxcode, or renew at"
     },
     {
       "name": "W1 W6 connect, cwConversion skill",
       "find": "Register it and restart: run `/wxAI-project-init`\n> (writes `.mcp.json`) or `node scripts/init.mjs`, then restart your AI client and approve the\n> `wxkanban` server (Claude Code: `/mcp`). Only an explicit **401 / subscription error** from the\n> fetch is a token/subscription problem — re-run `kit-configure` or renew at",
-      "replace": "wxcode connects this project to wxKanban. Open\n> the project in wxcode and sign in. Only an explicit **401 / subscription error** from the\n> fetch is a token/subscription problem — sign in again in wxcode, or renew at"
+      "replace": "wxcode connects this project to wxKanban. Open\n> the project in wxcode and sign in. Then restart the AI client and approve the `wxkanban` server\n> (Claude Code: `/mcp`). Only an explicit **401 / subscription error** from the fetch is a\n> token/subscription problem. The project token of this folder was refused: install the kit again\n> with wxcode, or renew at"
     },
     {
       "name": "W1 W6 connect, vbConversion skill",
       "find": "Run `/wxAI-project-init` (writes `.mcp.json`) or\n> `node scripts/init.mjs`, restart your AI client, approve the `wxkanban` server (Claude Code:\n> `/mcp`). Only an explicit **401 / subscription error** is a token problem — re-run `kit-configure`\n> or renew at",
-      "replace": "wxcode connects this project to wxKanban. Open\n> the project in wxcode and sign in. Only an explicit **401 / subscription error** is a token\n> problem — sign in again in wxcode, or renew at"
+      "replace": "wxcode connects this project to wxKanban. Open\n> the project in wxcode and sign in. Then restart the AI client and approve the `wxkanban` server\n> (Claude Code: `/mcp`). Only an explicit **401 / subscription error** is a token problem. The\n> project token of this folder was refused: install the kit again with wxcode, or renew at"
     },
     {
       "name": "W1 W6 connect, vbConversionScope skill",
       "find": "Run `/wxAI-project-init` (writes\n> `.mcp.json`) or `node scripts/init.mjs`, restart your AI client, approve the `wxkanban` server\n> (Claude Code: `/mcp`). Only an explicit **401 / subscription error** is a token/subscription\n> problem — re-run `kit-configure` or renew at",
-      "replace": "wxcode connects this project\n> to wxKanban. Open the project in wxcode and sign in. Only an explicit **401 / subscription\n> error** is a token/subscription problem — sign in again in wxcode, or renew at"
+      "replace": "wxcode connects this project\n> to wxKanban. Open the project in wxcode and sign in. Then restart the AI client and approve the\n> `wxkanban` server (Claude Code: `/mcp`). Only an explicit **401 / subscription error** is a\n> token/subscription problem. The project token of this folder was refused: install the kit again\n> with wxcode, or renew at"
     },
     {
       "name": "W1 connect, session start",
       "find": "      1. Register it:  /wxAI-project-init  (writes .mcp.json)  — or  node scripts/init.mjs\n      2. Restart your AI client            (MCP servers connect only at startup)\n      3. Approve the `wxkanban` server     (Claude Code: run /mcp)\n",
-      "replace": "      wxcode connects this project to wxKanban. Open the project in wxcode and sign in.\n"
+      "replace": "      wxcode connects this project to wxKanban. Open the project in wxcode and sign in.\n      Then restart the AI client and approve the `wxkanban` server (Claude Code: `/mcp`).\n"
     },
     {
-      "name": "W6 sign in again, session start",
-      "find": "    re-run kit-configure or renew at",
-      "replace": "    sign in again in wxcode, or renew at"
+      "name": "W6 token refused, session start",
+      "find": "is a token/billing issue —\n    re-run kit-configure or renew at",
+      "replace": "is a token/billing issue.\n    The project token of this folder was refused: install the kit again with wxcode, or renew at"
     },
     {
       "name": "W2 server entry, wxDesigner",
@@ -94,6 +94,176 @@
       "name": "W3 kit updates, configured token",
       "find": "for a project: scripts/upgrade-kit.mjs and\n// scripts/check-kit-version.mjs to call the server, kit:store-token and the upgrade to hand it to the\n// per-machine store the agent-run forwarder reads (token-store.mjs).",
       "replace": "for a project: kit:store-token to hand it to\n// the per-machine store the agent-run forwarder reads (token-store.mjs). wxcode checks for and applies\n// kit updates."
+    },
+    {
+      "name": "W5 a implement, wxDesigner",
+      "find": "`wxkanban-agent implement <scope>/<task>`",
+      "replace": "`/implement <spec number>`"
+    },
+    {
+      "name": "W5 a review, wxConversion",
+      "find": "wxkanban-agent wxconversion --review",
+      "replace": "node .wxai/data-helper.mjs orchestrator wxconversion --review"
+    },
+    {
+      "name": "W5 a review, cwConversion",
+      "find": "wxkanban-agent cwconversion --review",
+      "replace": "node .wxai/data-helper.mjs orchestrator cwconversion --review"
+    },
+    {
+      "name": "W5 a review, vbConversion",
+      "find": "wxkanban-agent vbconversion --review",
+      "replace": "node .wxai/data-helper.mjs orchestrator vbconversion --review"
+    },
+    {
+      "name": "W5 b fence audit, implement",
+      "find": "run\n    `node wxkanban-agent/apps/command-gateway/bin/wxai.mjs auditfences --files <paths>` on the files it\n    touched and run the tests the task names. Use that path as written: it is the launcher the kit\n    installs. A bare `wxkanban-agent` works only where the operator put it on PATH, and\n    `npx wxkanban-agent` asks the public registry for a package that does not exist\n",
+      "replace": "run\n    `node .wxai/data-helper.mjs orchestrator auditfences --files <paths>` on the files it touched and\n    run the tests the task names. `<paths>` is one value, the paths separated by commas.\n"
+    },
+    {
+      "name": "W5 c transfer",
+      "find": "node wxkanban-agent/apps/remote-bridge/bin/transfer-to-agent.mjs --input",
+      "replace": "node .wxai/data-helper.mjs transfer --input"
+    },
+    {
+      "name": "W5 c transfer, the npm form",
+      "find": "   Equivalent: `cd wxkanban-agent && npm run transfer -- --input <file>`.\n\n",
+      "replace": ""
+    },
+    {
+      "name": "W5 d agent command",
+      "find": "node wxkanban-agent/apps/remote-bridge/bin/agent-command.mjs",
+      "replace": "node .wxai/data-helper.mjs command"
+    },
+    {
+      "name": "W5 d agent command, the npm form",
+      "find": "   Equivalent: `cd wxkanban-agent && npm run command -- <command>`.\n\n",
+      "replace": ""
+    },
+    {
+      "name": "W5 d where the command list is",
+      "find": "(`wxkanban-agent/apps/remote-bridge/src/command-set.ts`)",
+      "replace": "(the command list of the agent, which ships with wxcode)"
+    },
+    {
+      "name": "W5 e proxy bridge, project init",
+      "find": "**Behind a corporate proxy that blocks the connection?** The default `/mcp` transport is short request/response, so it already survives most TLS-inspection proxies (this is exactly why it's preferred over the legacy long-lived `/sse` stream, which such proxies buffer and break). If even `/mcp` is blocked — `curl <mcpBaseUrl>/health` returns **200** but the `wxkanban` server still won't connect — use the **local stdio bridge** instead. It speaks MCP to Claude Code over stdio (no network on the editor side) and reaches the hosted MCP only via short request/response calls (`/tools` + `/call`) — the exact calls that already pass the proxy. No IT changes needed; it works wherever `/health` returns 200. `.mcp.json` block:\n\n```json\n{\n  \"mcpServers\": {\n    \"wxkanban\": {\n      \"type\": \"stdio\",\n      \"command\": \"node\",\n      \"args\": [\"wxkanban-agent/apps/command-gateway/bin/wxai-mcp-stdio.mjs\"],\n      \"env\": {\n        \"WXKANBAN_MCP_BASE_URL\": \"<mcpBaseUrl>\",\n        \"WXKANBAN_API_TOKEN\": \"<WXKANBAN_API_TOKEN from .env>\"\n      }\n    }\n  }\n}\n```\n\n",
+      "replace": ""
+    },
+    {
+      "name": "W5 e proxy bridge, transport note",
+      "find": " For locked-down proxies that break both, use the **stdio bridge** below.",
+      "replace": ""
+    },
+    {
+      "name": "W5 e proxy bridge, transport paragraph",
+      "find": "; see the proxy note below.)",
+      "replace": ".)"
+    },
+    {
+      "name": "W5 f ref page",
+      "find": "```bash\nwxkanban-agent ref {{args}}\n```\n\nIf `wxkanban-agent` is not on the path, the same command runs with plain node:\n\n",
+      "replace": ""
+    },
+    {
+      "name": "W5 f ref, reference-first rule",
+      "find": "2. The CLI: `wxkanban-agent ref \"<query>\"`.\n3. Plain Node, with no node_modules: `node _wxAI/ref/ref.mjs \"<query>\"`.\n\nAll three call",
+      "replace": "2. The CLI: `node _wxAI/ref/ref.mjs \"<query>\"`.\n\nBoth call"
+    },
+    {
+      "name": "W5 f ref, usage text",
+      "find": "'  wxkanban-agent ref ",
+      "replace": "'  node _wxAI/ref/ref.mjs "
+    },
+    {
+      "name": "W5 f wxICA, analyzecode",
+      "find": "wxICA ships with the kit at `wxkanban-agent/templates/skills/wxICA/` and is expected to be installed at `.claude/wxICA/` on the consumer machine.",
+      "replace": "wxICA ships with the kit at `.claude/wxICA/`."
+    },
+    {
+      "name": "W13 no token stored, forward hook",
+      "find": "Run wxkanban-agent kit:store-token to store the configured token and send them.",
+      "replace": "wxcode stores the token when it installs or updates the kit in this folder, and the records are sent after that."
+    },
+    {
+      "name": "W13 token refused, forward hook",
+      "find": "Run wxkanban-agent kit:configure --token-stdin to give a new token, or wxkanban-agent kit:store-token to store the configured one.",
+      "replace": "This folder needs a new project token: install the kit again with wxcode, or renew the subscription at the billing page."
+    },
+    {
+      "name": "W13 no address or token, forward",
+      "find": "on this machine; run kit:store-token, or kit:configure --token-stdin to give one. Nothing forwarded.",
+      "replace": "on this machine. wxcode stores them when it installs or updates the kit in this folder. Nothing forwarded."
+    },
+    {
+      "name": "W13 no token configured, configured token",
+      "find": "no project token is configured; run kit:configure --token-stdin to give one",
+      "replace": "no project token is configured in this folder; install the kit again with wxcode"
+    },
+    {
+      "name": "W13 no project id, configured token",
+      "find": "run kit:configure --token-stdin --project-id <project id>",
+      "replace": "install the kit again with wxcode"
+    },
+    {
+      "name": "W14 setup, routing README",
+      "find": "Run kit setup once per machine, with the project API token from the web app's Kit tab. Put the token in\na file and give it on standard input:\n\n```\nwxkanban-agent kit:configure --token-stdin --project-id <project id> < <file with the token>\n```\n\nWithout a token flag, kit:configure asks for the token at a hidden prompt. `--token <token>` works too,\nbut leaves the token in your shell history and in the process list.\n\nBesides its usual config, kit:configure now:\n",
+      "replace": "wxcode sets this up when it installs or updates the kit: it writes the address, the token and the\nproject id, stores the token in this machine's store and installs the routing hooks. Nothing to run.\n\nBesides its usual config, this setup:\n"
+    },
+    {
+      "name": "W14 store the token again, routing README",
+      "find": "Run\n`wxkanban-agent kit:store-token`. It copies the configured token to the store and writes nothing else.\nA kit upgrade does the same when the store holds no token for the project; it never replaces one.",
+      "replace": "wxcode\nstores the token again at the next kit install or update."
+    },
+    {
+      "name": "W14 stop sending, routing README",
+      "find": "**To stop sending runs for a project**, run `wxkanban-agent kit:configure --no-agent-runs`\n(`--agent-runs` turns it back on). Runs are still recorded in the project's own log.",
+      "replace": "**To stop sending runs for a project**: Not available in wxcode."
+    },
+    {
+      "name": "W14 check the setup, routing README",
+      "find": "Check the setup with `wxkanban-agent kit:status`. The `agent runs` line shows whether the hooks are\n`current`, `stale` or `missing`, and whether this machine has a project token. It never shows the\ntoken itself.",
+      "replace": "Check the setup in wxcode: the tooltip of the Orchestrator entry in the status bar has a line that\nbegins `Kit:`."
+    },
+    {
+      "name": "W14 refused token, routing README",
+      "find": "the session start and `kit:status` say so",
+      "replace": "the session start says so"
+    },
+    {
+      "name": "W15 watermark, test-sweep",
+      "find": "npm run watermark -- <file>",
+      "replace": "node scripts/watermark.mjs stamp <file> --write"
+    },
+    {
+      "name": "W15 watermark",
+      "find": "npm run watermark ",
+      "replace": "node scripts/watermark.mjs "
+    },
+    {
+      "name": "W15 start the agent, remote page",
+      "find": "You start the Project Agent from the Dev\n  Cockpit, or with `npm run project-agent` in `wxkanban-agent/`.",
+      "replace": "You start the agent from the\n  Agents view of wxcode."
+    },
+    {
+      "name": "W15 start the agent, transfer rule",
+      "find": "The operator starts the Project Agent from the\n  Dev Cockpit, or with `npm run project-agent` in `wxkanban-agent/`.",
+      "replace": "You start the agent from the\n  Agents view of wxcode."
+    },
+    {
+      "name": "W15 start the agent, agent-commands rule",
+      "find": "`The Project Agent is not running. Start it with `npm run project-agent` in wxkanban-agent/ (the wxKanban IDE and the Dev Cockpit extension start it for you).`",
+      "replace": "`The agent of this project is not running. Start it from the Agents view of wxcode.`"
+    },
+    {
+      "name": "W15 server error, project init",
+      "find": "Server error. Ensure the wxKanban dev server is running (npm run dev:server).",
+      "replace": "Server error (500) from wxKanban. Try again later."
+    },
+    {
+      "name": "W15 network error, project init",
+      "find": "Could not connect to wxKanban server. Is `npm run dev:server` running?",
+      "replace": "Could not connect to the wxKanban server. Check the network connection."
     },
     {
       "name": "W7 implement, model table",
@@ -217,53 +387,14 @@
     }
   ],
   "allowances": [
-    { "gate": "pages", "file": "_wxAI/commands/analyzecode.md", "allows": "wxkanban-agent/templates/skills/wxICA", "reason": "a note on where the skill is mirrored in the original kit; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/analyzecode.md", "allows": "wxkanban-agent/templates/skills/wxICA", "reason": "a note on where the skill is mirrored in the original kit; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/cwConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/cwConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/implement.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/implement.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/implement.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai.mjs", "reason": "the fence audit is a command of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/implement.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai.mjs", "reason": "the fence audit is a command of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/ref.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/ref.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/remote.md", "allows": "wxkanban-agent", "reason": "the handoff runs in the agent's folder; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/remote.md", "allows": "wxkanban-agent", "reason": "the handoff runs in the agent's folder; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/remote.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/transfer-to-agent.mjs", "reason": "the handoff is a script of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/remote.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/transfer-to-agent.mjs", "reason": "the handoff is a script of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/vbConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/vbConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/wxAI-project-init.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai-mcp-stdio.mjs", "reason": "the proxy bridge is a script of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/wxAI-project-init.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai-mcp-stdio.mjs", "reason": "the proxy bridge is a script of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/commands/wxDesigner.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/commands/wxDesigner.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/rules/agent-commands.md", "allows": "wxkanban-agent", "reason": "the command runs in the agent's folder; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/rules/agent-commands.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/agent-command.mjs", "reason": "the command writer is a script of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/rules/agent-commands.md", "allows": "wxkanban-agent/apps/remote-bridge/src/command-set.ts", "reason": "names the source of the agent's command list; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/rules/reference-first.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/rules/transfer.md", "allows": "wxkanban-agent", "reason": "the handoff runs in the agent's folder; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/rules/transfer.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/agent-command.mjs", "reason": "the command writer is a script of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/rules/transfer.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/transfer-to-agent.mjs", "reason": "the handoff is a script of the agent; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/skills/cwConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/cwConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/skills/vbConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/vbConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/skills/wxConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/wxConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/skills/wxDesigner/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/skills/wxDesigner/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/skills/wxDesigner/references/page-md-format.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": ".claude/skills/wxDesigner/references/page-md-format.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
     { "gate": "pages", "file": ".claude/skills/wxBrainstorm/SKILL.md", "allows": "wxkanban-agent", "reason": "one name in a list of kit folders to skip in a project; nothing to run" },
     { "gate": "pages", "file": ".claude/skills/test-sweep/SKILL.md", "allows": "wxkanban-agent/core", "reason": "an example of a source folder to sweep; nothing to run" },
-    { "gate": "pages", "file": "_wxAI/routing/README.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/routing/forward-hook.mjs", "allows": "wxkanban-agent", "reason": "the hook's messages name the agent's command line; wording comes from wxcode (W5)" },
     { "gate": "pages", "file": "_wxAI/ref/hook-ref-first.mjs", "allows": "wxkanban-agent", "reason": "a pattern that recognizes the agent's command in a session; nothing to run" },
-    { "gate": "pages", "file": "_wxAI/ref/lib/cli.mjs", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/ref/mcp-server.mjs", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
-    { "gate": "pages", "file": "_wxAI/ref/ref.mjs", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/ref/lib/cli.mjs", "allows": "wxkanban-agent", "reason": "a source comment, nothing to run; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/ref/mcp-server.mjs", "allows": "wxkanban-agent", "reason": "a source comment, nothing to run; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/ref/ref.mjs", "allows": "wxkanban-agent", "reason": "a source comment, nothing to run; left as it is, agreed with wxcode 2027-01-01" },
     { "gate": "pages", "file": "_wxAI/engine/restart.mjs", "allows": "wxkanban-agent", "reason": "a pattern that recognizes the agent's command in a session; nothing to run" },
-    { "gate": "pages", "file": "_wxAI/research/orchestrator-kit-landscape-prd.md", "allows": "wxkanban-agent", "reason": "a research document that describes the original kit; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/research/orchestrator-kit-landscape-prd.md", "allows": "wxkanban-agent", "reason": "a research document that describes the original kit; left as it is, agreed with wxcode 2027-01-01" },
 
     { "gate": "pages", "file": "_wxAI/remote/session-feed-worker.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the agent's secret masker at run time and posts no text without it (Q8)" },
     { "gate": "pages", "file": "_wxAI/remote/session-inbox-lib.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the agent's secret masker at run time and withholds the reply without it (Q8)" },
@@ -345,6 +476,33 @@
     { "gate": "pages", "file": ".claude/cwConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
     { "gate": "pages", "file": "_wxAI/skills/vbConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
     { "gate": "pages", "file": ".claude/vbConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
+
+    { "gate": "pages", "file": "_wxAI/commands/wxRefreshHelp.md", "allows": "npm run dev:server", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": ".claude/commands/wxRefreshHelp.md", "allows": "npm run dev:server", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/commands/wxRefreshHelp.md", "allows": "npm run dev:client", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": ".claude/commands/wxRefreshHelp.md", "allows": "npm run dev:client", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/commands/wxRegenHelp.md", "allows": "npm run dev:server", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": ".claude/commands/wxRegenHelp.md", "allows": "npm run dev:server", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/commands/wxRegenHelp.md", "allows": "npm run dev:client", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": ".claude/commands/wxRegenHelp.md", "allows": "npm run dev:client", "reason": "the dev server of the project being documented; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/reference/project-setup.md", "allows": "npm run dev:server", "reason": "the developer setup of the wxKanban application itself, not the kit; left as it is, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/reference/project-setup.md", "allows": "npm run dev:client", "reason": "the developer setup of the wxKanban application itself, not the kit" },
+    { "gate": "pages", "file": "_wxAI/reference/project-setup.md", "allows": "npm run db:generate", "reason": "the developer setup of the wxKanban application itself, not the kit" },
+    { "gate": "pages", "file": "_wxAI/reference/project-setup.md", "allows": "npm run test", "reason": "the developer setup of the wxKanban application itself, not the kit" },
+    { "gate": "pages", "file": "_wxAI/reference/project-setup.md", "allows": "npm run test:e2e", "reason": "the developer setup of the wxKanban application itself, not the kit" },
+    { "gate": "pages", "file": "_wxAI/commands/wxAI-project-init.md", "allows": "npm run db:generate", "reason": "a script of the project being set up, in the check script the page writes for it" },
+    { "gate": "pages", "file": ".claude/commands/wxAI-project-init.md", "allows": "npm run db:generate", "reason": "a script of the project being set up, in the check script the page writes for it" },
+    { "gate": "pages", "file": "_wxAI/commands/wxAI-qa.md", "allows": "npm run test", "reason": "an example of the project's own test command" },
+    { "gate": "pages", "file": ".claude/commands/wxAI-qa.md", "allows": "npm run test", "reason": "an example of the project's own test command" },
+    { "gate": "pages", "file": ".claude/wxICA/SKILL.md", "allows": "npm run build", "reason": "the project's own build command" },
+    { "gate": "pages", "file": "_wxAI/adapters/wxkanban-express.md", "allows": "npm run db:drift", "reason": "a script of the wxKanban application, which this adapter describes" },
+
+    { "gate": "pages", "file": "_wxAI/routing/forward.mjs", "allows": "kit:configure", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/routing/forward.mjs", "allows": "kit:status", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/routing/forward-hook.mjs", "allows": "kit:store-token", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/routing/configured-token.mjs", "allows": "kit:store-token", "reason": "source comments, and two messages wxcode never reaches because it always replaces the stored token; left as they are, agreed with wxcode 2027-01-01" },
+    { "gate": "pages", "file": "_wxAI/routing/token-store.mjs", "allows": "kit:configure", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/routing/tiers.default.json", "allows": "kit:status", "reason": "a key in the table that gives each command its model class; nothing to run" },
 
     { "gate": "pages", "file": ".claude/skills/test-sweep/SKILL.md", "allows": "npm install", "reason": "about the project under test and its own packages, not the kit" },
     { "gate": "pages", "file": ".claude/skills/test-sweep/references/harness-setup.md", "allows": "npm install", "reason": "about the project under test and its own packages, not the kit" },

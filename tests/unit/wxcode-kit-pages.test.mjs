@@ -153,6 +153,53 @@ describe('the page gate', () => {
   });
 });
 
+describe('the page gate, on npm script names', () => {
+  beforeEach(() => {
+    put('package.json', JSON.stringify({ name: 'stand-in', version: '9.9.9', scripts: { watermark: 'x', test: 'x', 'dev:server': 'x', 'kit:stop': 'x' } }));
+    put('wxkanban-agent/package.json', JSON.stringify({ name: 'agent', scripts: { transfer: 'x' } }));
+  });
+
+  it('fails with file and line for a script of any left-out package.json, and for a kit: name', async () => {
+    put(PAGE, 'First line.\nRun `npm run watermark -- a.md`.\n\nOr `npm run transfer`.\nThen kit:store-token.\n');
+    const { failures } = await pageGate();
+    expect(failures).toEqual([
+      `${PAGE}:2: names npm run watermark, a script the wxCode Kit does not hold`,
+      `${PAGE}:4: names npm run transfer, a script the wxCode Kit does not hold`,
+      `${PAGE}:5: names kit:store-token, a script the wxCode Kit does not hold`,
+    ]);
+  });
+
+  it.each([
+    ['a name with a colon', 'npm run dev:server.', 'npm run dev:server'],
+    ['run-script', 'npm run-script test', 'npm run test'],
+    ['an option before run', 'npm --prefix wx run transfer', 'npm run transfer'],
+    ['an option after run', 'npm run --silent test', 'npm run test'],
+    ['a name on the next line of a comment', 'npm run\n// watermark', 'npm run watermark'],
+    ['a kit: script, once', 'npm run kit:stop', 'kit:stop'],
+    ['a kit: name no package.json has', 'the `kit:configure` step', 'kit:configure'],
+  ])('finds %s', async (_name, text, what) => {
+    put(PAGE, `${text}\n`);
+    expect((await pageGate()).hits).toEqual([`${PAGE}:1 ${what}`]);
+  });
+
+  it.each([
+    ['a name no left-out package.json has', 'npm run dev, npm run check-types'],
+    ['a longer name', 'npm run test:own, npm run watermark-all, pnpm run test'],
+    ['npm test, the project\'s own', 'npm test'],
+    ['a word that ends in kit, and the label Kit:', 'toolkit:stop, Kit: ready'],
+  ])('lets through %s', async (_name, text) => {
+    put(PAGE, `${text}\n`);
+    expect((await pageGate()).hits).toEqual([]);
+  });
+
+  it('an allowance lets one name through, and no other', async () => {
+    put(PAGE, 'npm run test\nkit:stop\nnpm run watermark\n');
+    const { failures, allowed } = await pageGate({ allowances: [allow('npm run test'), allow('kit:stop')] });
+    expect(allowed).toBe(2);
+    expect(failures).toEqual([expect.stringContaining(`${PAGE}:3: names npm run watermark`)]);
+  });
+});
+
 describe('an allowance', () => {
   it('with a reason lets only its own file and text through', async () => {
     put(PAGE, 'scripts/init.mjs\nwxkanban-agent\nscripts/init.mjs\n');
@@ -252,7 +299,43 @@ describe('the real manifest', () => {
   it('has every rewrite in the wxCode Kit\'s own words: none puts back what the gate looks for', () => {
     const { rewrites } = readEditionManifest(MANIFEST);
     expect(rewrites.length).toBeGreaterThan(0);
-    for (const { name, replace } of rewrites) expect(replace, name).not.toMatch(/wxkanban-agent|scripts\/|npm (?:i|install|ci|add)\b/);
+    // scripts/watermark.mjs is the one script outside the kept folders that a page may send a person to.
+    for (const { name, replace } of rewrites) {
+      expect(replace, name).not.toMatch(/wxkanban-agent|scripts\/(?!watermark\.mjs\b)|npm (?:i|install|ci|add|run)\b/);
+    }
+  });
+
+  it('has no allowance that still waits for wording', () => {
+    for (const { file, allows, reason } of readEditionManifest(MANIFEST).allowances) {
+      expect(reason, `${file}: ${allows}`).not.toMatch(/wording comes from wxcode/);
+    }
+  });
+
+  it.skipIf(!SOURCE)('keeps the two command folders the same, and every rewritten script whole', async () => {
+    const manifest = readEditionManifest(MANIFEST);
+    const { files } = applyRewrites(selectEditionFiles(await gatherKitFiles(SOURCE), manifest).selected, manifest);
+    const pagesOf = (folder) => Object.fromEntries(files.filter((f) => f.rel.startsWith(`${folder}/`))
+      .map((f) => [f.rel.slice(folder.length + 1), readKitText(f)]));
+    const { 'ENFORCEMENT_SUMMARY.md': summary, ...pages } = pagesOf('_wxAI/commands');
+    expect(summary).toBeDefined();
+    expect(Object.keys(pages).length).toBeGreaterThan(0);
+    expect(pagesOf('.claude/commands')).toEqual(pages);
+
+    // The messages keep the values they print.
+    const textOf = (rel) => readKitText(files.find((f) => f.rel === rel));
+    const hook = textOf('_wxAI/routing/forward-hook.mjs');
+    expect(hook).toContain('${pending} record(s) waiting to send. wxcode stores the token');
+    expect(hook).toContain('(HTTP ${refused}); ${pending} record(s) waiting to send. This folder needs a new project token');
+    const scripts = files.filter((f) => f.text !== undefined && f.rel.endsWith('.mjs'));
+    expect(scripts.map((f) => f.rel)).toEqual(expect.arrayContaining([
+      '_wxAI/routing/forward-hook.mjs', '_wxAI/routing/forward.mjs', '_wxAI/routing/configured-token.mjs', '_wxAI/ref/lib/cli.mjs',
+    ]));
+    for (const { rel, text } of scripts) {
+      const copy = path.join(tmp, 'check.mjs');
+      fs.writeFileSync(copy, text);
+      const run = spawnSync(process.execPath, ['--check', copy], { encoding: 'utf8', windowsHide: true });
+      expect(run.status, `${rel}: ${run.stderr}`).toBe(0);
+    }
   });
 
   it.skipIf(!SOURCE)('leaves no failure on the tree WXCODE_KIT_SOURCE names', async () => {

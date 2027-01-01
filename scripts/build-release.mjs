@@ -251,7 +251,7 @@ export async function gatherKitFiles(sourceRoot = root) {
 //                span lines; it is replaced in every kept text file, and only in the wxCode Kit's copy
 //   allowances   what a gate lets through: { gate, file, allows, reason }. `gate` is a name in
 //                EDITION_GATES, and `allows` is the finding's `what` (an import as written, an extension,
-//                a left-out path as written)
+//                a left-out path as written, `npm run <name>`, a `kit:` name)
 //   projectFiles optional: { path, reason }, a left-out path that in a page means the project's own file
 //   limits       { files, bytes }: the most files and unpacked bytes the wxCode Kit may hold
 
@@ -554,12 +554,25 @@ function pageNamePattern(selected, leftOut, projectFiles) {
 }
 // [SCOPE 176 / T006] END
 
+// [SCOPE 176 / T019] BEGIN — the npm script names of every left-out package.json
+// Read from the left-out files, so a script added to one later is looked for with no change here.
+function leftOutScriptNames(leftOut) {
+  const manifests = leftOut.flatMap((row) => row.files).filter((f) => path.posix.basename(f.rel) === 'package.json');
+  return new Set(manifests.flatMap((f) => Object.keys(JSON.parse(readFileSync(f.full, 'utf8')).scripts ?? {})));
+}
+// [SCOPE 176 / T019] END
+
 // [SCOPE 176 / T006] BEGIN — gate: no kept text file names what the wxCode Kit does not hold, or npm install
+// [SCOPE 176 / T019] MODIFIED-BY — also finds the npm scripts the wxCode Kit does not hold, and every kit: name
 export function findPageProblems(selected, manifest, leftOut = []) {
   const projectFiles = (manifest.projectFiles ?? []).map((own) => own.path);
   const missing = pageNamePattern(selected, leftOut, projectFiles);
   // A wrapped line may carry a comment or quote mark between the two words.
   const install = /(?<![\w-])npm\s+(?:(?:\/\/|[*#>])\s*)?(?:install|i|ci|add)(?![\w-])/gi;
+  // `npm run <name>`, with options on either side of `run`, or a `kit:` name by itself. The whole name is
+  // taken, so `test:own` is not `test`. A name no left-out package.json has is the project's own script.
+  const scriptNames = leftOutScriptNames(leftOut);
+  const script = /(?<![\w-])npm\s+(?:(?:\/\/|[*#>])\s*)?(?:(?:--prefix|-C)[\s=]\S+\s+|--?[\w-]+\s+)*run(?:-script)?\s+(?:(?:\/\/|[*#>])\s*)?(?:(?:--prefix|-C)[\s=]\S+\s+|--?[\w-]+\s+)*(\w[\w-]*(?:[:.][\w-]+)*)|(?<![\w:/-])(kit:[a-z][\w-]*(?::[\w-]+)*)/g;
 
   const findings = [];
   let checked = 0;
@@ -573,6 +586,13 @@ export function findPageProblems(selected, manifest, leftOut = []) {
     }
     for (const hit of text.matchAll(install)) {
       findings.push({ file: file.rel, line: lineAt(hit.index), what: 'npm install', message: `says "${hit[0].replace(/\s+/g, ' ')}", and the wxCode Kit needs no npm install` });
+    }
+    for (const hit of text.matchAll(script)) {
+      const name = hit[1] ?? hit[2];
+      const ofTheKit = name.startsWith('kit:');
+      if (!ofTheKit && !scriptNames.has(name)) continue;
+      const what = ofTheKit ? name : `npm run ${name}`;
+      findings.push({ file: file.rel, line: lineAt(hit.index), what, message: `names ${what}, a script the wxCode Kit does not hold` });
     }
   }
   for (const own of projectFiles) {
