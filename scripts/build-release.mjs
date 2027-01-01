@@ -15,12 +15,15 @@
  *   node scripts/build-release.mjs                   # uses package.json version
  *   node scripts/build-release.mjs --version v0.1.2  # explicit tag
  *   node scripts/build-release.mjs --dry-run         # show what would be staged
+ *   node scripts/build-release.mjs --source <dir>    # build another tree (package.json, editions/ and
+ *                                                    # releases/ are then those of that tree)
+ *   node scripts/build-release.mjs --manifest <file> # another edition manifest for the wxCode Kit
+ *
+ * What the wxCode Kit holds is set by editions/wxcode.json, never by a list in this file (SPEC-176 FR-002).
  */
 
-import archiver from 'archiver';
 import crypto from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, promises as fsp, readFileSync, statSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createReadStream, createWriteStream, existsSync, promises as fsp, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,17 +43,26 @@ function log(tag, color, msg) {
 }
 
 // ─── Args ─────────────────────────────────────────────────────────────────────
-const args    = process.argv.slice(2);
-const DRY_RUN = args.includes('--dry-run');
-const vIdx    = args.indexOf('--version');
-let version   = vIdx !== -1 ? args[vIdx + 1] : null;
+// [SCOPE 176 / T001] BEGIN — build options, read when the build runs and not when a test imports this file
+export function parseBuildOptions(args) {
+  const pathOption = (name) => {
+    const at = args.indexOf(name);
+    if (at === -1) return null;
+    const value = args[at + 1];
+    if (!value || value.startsWith('--')) throw new Error(`${name} needs a path`);
+    return path.resolve(value);
+  };
+  const sourceRoot = pathOption('--source') ?? root;
+  const manifestPath = pathOption('--manifest') ?? path.join(sourceRoot, 'editions', 'wxcode.json');
 
-if (!version) {
-  const require = createRequire(import.meta.url);
-  const pkg = require('../package.json');
-  version = `v${pkg.version}`;
+  const vIdx = args.indexOf('--version');
+  let version = vIdx !== -1 ? args[vIdx + 1] : null;
+  if (!version) version = `v${JSON.parse(readFileSync(path.join(sourceRoot, 'package.json'), 'utf8')).version}`;
+  if (!version.startsWith('v')) version = `v${version}`;
+
+  return { dryRun: args.includes('--dry-run'), sourceRoot, manifestPath, version };
 }
-if (!version.startsWith('v')) version = `v${version}`;
+// [SCOPE 176 / T001] END
 
 // ─── What goes into the kit archive ──────────────────────────────────────────
 // These dirs/files are copied relative to the project root.
@@ -197,11 +209,11 @@ async function collectFiles(srcDir, relBase = '') {
   return result;
 }
 
-async function gatherKitFiles() {
+export async function gatherKitFiles(sourceRoot = root) {
   const files = [];
 
   for (const dir of KIT_INCLUDE_DIRS) {
-    const dirPath = path.join(root, dir);
+    const dirPath = path.join(sourceRoot, dir);
     if (!existsSync(dirPath)) {
       log('skip', c.yellow, `${dir}/ not found — skipping`);
       continue;
@@ -211,7 +223,7 @@ async function gatherKitFiles() {
   }
 
   for (const file of KIT_INCLUDE_FILES) {
-    const filePath = path.join(root, file);
+    const filePath = path.join(sourceRoot, file);
     if (!existsSync(filePath)) {
       log('skip', c.yellow, `${file} not found — skipping`);
       continue;
@@ -223,6 +235,148 @@ async function gatherKitFiles() {
 
   return files;
 }
+
+// ─── The wxCode Kit: the same gathered files, picked by the edition manifest ──
+// The manifest (editions/wxcode.json) has these parts. Paths are from the project root, with `/`
+// between the parts and none at the end; a path names a file, or a folder with everything in it.
+//   keepFolders  folders kept whole, except for what leaveOut names
+//   keep         paths kept outside those folders; everything else outside them is left out
+//   leaveOut     paths left out, whatever keepFolders and keep say
+//   rewrites, allowances, limits  read by the page, Node-only and size gates
+
+// The skills no kit edition may lose. This is a guard on the manifest, so it cannot live in the
+// manifest: an edit that drops a skill there would drop its guard in the same line.
+export const PROTECTED_SKILLS = [
+  'wxConversion', 'cwConversion', 'vbConversion',
+  'wxConversionScope', 'cwConversionScope', 'vbConversionScope',
+  'buildscope',
+];
+
+// [SCOPE 176 / T001] BEGIN — reads and checks the shape of an edition manifest
+export function readEditionManifest(manifestPath) {
+  const fail = (what) => { throw new Error(`edition manifest ${manifestPath}: ${what}`); };
+
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (err) {
+    fail(`cannot be read (${err.message})`);
+  }
+  if (manifest === null || typeof manifest !== 'object') fail('is not a JSON object');
+
+  for (const part of ['keepFolders', 'keep', 'leaveOut', 'rewrites', 'allowances']) {
+    if (!Array.isArray(manifest[part])) fail(`"${part}" must be a list`);
+  }
+  for (const part of ['keepFolders', 'keep', 'leaveOut']) {
+    for (const entry of manifest[part]) {
+      const plain = typeof entry === 'string' && !entry.includes('\\')
+        && entry.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+      if (!plain) fail(`"${part}" entry ${JSON.stringify(entry)} is not a plain path from the project root`);
+    }
+  }
+  for (const limit of ['files', 'bytes']) {
+    if (!Number.isInteger(manifest.limits?.[limit]) || manifest.limits[limit] <= 0) {
+      fail(`"limits.${limit}" must be a whole number above 0`);
+    }
+  }
+  return manifest;
+}
+// [SCOPE 176 / T001] END
+
+// [SCOPE 176 / T001] BEGIN — true when a path is a manifest entry or lies under it
+export function isUnderEntry(rel, entry) {
+  return rel === entry || rel.startsWith(`${entry}/`);
+}
+// [SCOPE 176 / T001] END
+
+// [SCOPE 176 / T001] BEGIN — the protected skills an edition lost, in whole or in part
+// A skill's files are its folder or page in a tool's own folders (`<tool>/<skill>/`,
+// `<tool>/skills/<skill>/`, `<tool>/commands/<skill>.md`), read from the gathered files and not
+// from the manifest, so dropping a whole kept folder is caught too.
+export function findLostProtectedSkills(files, selected) {
+  const kept = new Set(selected.map((f) => f.rel));
+  const lost = [];
+  for (const skill of PROTECTED_SKILLS) {
+    const home = new RegExp(`^[^/]+/(?:(?:skills/)?${skill}/|commands/${skill}\\.md$)`);
+    const own = files.filter((f) => home.test(f.rel));
+    const missing = own.filter((f) => !kept.has(f.rel)).map((f) => f.rel);
+    if (own.length === 0 || missing.length > 0) lost.push({ skill, missing });
+  }
+  return lost;
+}
+// [SCOPE 176 / T001] END
+
+// [SCOPE 176 / T001] BEGIN — picks an edition's files from the gathered kit files
+// Pure: it reads no file and throws nothing. `leftOut` has one row per left-out manifest entry, and
+// one per topmost path outside the kept ones that holds no selected file. `problems` are sentences
+// for the operator; any of them must stop the build.
+export function selectEditionFiles(files, manifest) {
+  const { keepFolders, keep, leaveOut } = manifest;
+  const kept = [...keepFolders, ...keep];
+  const selected = files.filter(({ rel }) =>
+    kept.some((entry) => isUnderEntry(rel, entry)) && !leaveOut.some((entry) => isUnderEntry(rel, entry)));
+
+  const selectedPaths = new Set();
+  for (const { rel } of selected) {
+    const parts = rel.split('/');
+    for (let i = 1; i <= parts.length; i += 1) selectedPaths.add(parts.slice(0, i).join('/'));
+  }
+
+  const rows = new Map();
+  for (const file of files) {
+    if (selectedPaths.has(file.rel)) continue;
+    let entry = leaveOut.find((e) => isUnderEntry(file.rel, e));
+    if (!entry) {
+      const parts = file.rel.split('/');
+      let depth = 1;
+      while (selectedPaths.has(parts.slice(0, depth).join('/'))) depth += 1;
+      entry = parts.slice(0, depth).join('/');
+    }
+    if (!rows.has(entry)) rows.set(entry, []);
+    rows.get(entry).push(file);
+  }
+
+  const problems = [];
+  for (const part of ['keepFolders', 'keep', 'leaveOut']) {
+    for (const entry of manifest[part]) {
+      if (!files.some((f) => isUnderEntry(f.rel, entry))) {
+        problems.push(`"${part}" entry ${entry} matches no file in the source tree`);
+      }
+    }
+  }
+  for (const { skill, missing } of findLostProtectedSkills(files, selected)) {
+    problems.push(missing.length
+      ? `protected skill ${skill} must stay in every kit edition, and ${missing.length} of its files are left out (first: ${missing[0]})`
+      : `protected skill ${skill} must stay in every kit edition, and the source tree has no file of it`);
+  }
+
+  return { selected, leftOut: [...rows].map(([entry, own]) => ({ entry, files: own })), problems };
+}
+// [SCOPE 176 / T001] END
+
+// [SCOPE 176 / T001] BEGIN — file count and unpacked bytes of a file list
+export function measureFiles(files) {
+  return { files: files.length, bytes: files.reduce((sum, f) => sum + statSync(f.full).size, 0) };
+}
+// [SCOPE 176 / T001] END
+
+// [SCOPE 176 / T001] BEGIN — selects the wxCode Kit, prints what is left out, and stops on a problem
+export function stageEdition(files, manifestPath) {
+  const { selected, leftOut, problems } = selectEditionFiles(files, readEditionManifest(manifestPath));
+
+  log('wxcode', c.cyan, 'Left out of the wxCode Kit:');
+  for (const row of leftOut) {
+    const size = measureFiles(row.files);
+    process.stdout.write(`    ${col(c.dim, '-')}  ${row.entry}  (${size.files} files, ${size.bytes} bytes)\n`);
+  }
+  if (problems.length) {
+    for (const problem of problems) log('gate', c.red, problem);
+    throw new Error(`release blocked — the wxCode Kit does not match its manifest: ${problems.join('; ')}`);
+  }
+  log('wxcode', c.green, `${selected.length} files staged for the wxCode Kit`);
+  return selected;
+}
+// [SCOPE 176 / T001] END
 
 // ─── Integrity gate: every packed script path must exist in the archive ──────
 // SCOPE-121 Amendment A / FR-013 (T016). The kit's root package.json is mirrored verbatim from
@@ -267,8 +421,8 @@ function extractKitOwnedPaths(command) {
   return [...found];
 }
 
-function verifyPackagedScriptPaths(files) {
-  const pkgPath = path.join(root, 'package.json');
+function verifyPackagedScriptPaths(files, sourceRoot = root) {
+  const pkgPath = path.join(sourceRoot, 'package.json');
   if (!existsSync(pkgPath)) {
     throw new Error('package.json not found at repo root — cannot verify the packed scripts block');
   }
@@ -404,10 +558,12 @@ async function sha256File(filePath) {
 // whatever the build host's on-disk mode (git holds wxAIGit and scripts/wxaigit/*.sh as 100644, and
 // a release built on Windows has no exec bit at all), or the Cockpit's check-out hits EACCES.
 // Every other file keeps its on-disk mode (null = archiver's stats fallback).
-function kitFileMode(rel) { const p = rel.replace(/\\/g, '/'); return p === 'wxAIGit' || p.endsWith('.sh') || p.startsWith('.husky/') ? 0o755 : null; }
+export function kitFileMode(rel) { const p = rel.replace(/\\/g, '/'); return p === 'wxAIGit' || p.endsWith('.sh') || p.startsWith('.husky/') ? 0o755 : null; }
 
 // ─── Create tar.gz archive ───────────────────────────────────────────────────
-function createTarGz(files, outPath) {
+// `archiver` is loaded where it is used, so a dry run and a test need no installed package.
+async function createTarGz(files, outPath) {
+  const { default: archiver } = await import('archiver');
   return new Promise((resolve, reject) => {
     const out = createWriteStream(outPath);
     const arc = archiver('tar', { gzip: true, gzipOptions: { level: 9 } });
@@ -423,7 +579,8 @@ function createTarGz(files, outPath) {
 }
 
 // ─── Create zip archive ───────────────────────────────────────────────────────
-function createZip(files, outPath) {
+async function createZip(files, outPath) {
+  const { default: archiver } = await import('archiver');
   return new Promise((resolve, reject) => {
     const out = createWriteStream(outPath);
     const arc = archiver('zip', { zlib: { level: 9 } });
@@ -440,10 +597,12 @@ function createZip(files, outPath) {
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 async function main() {
+  const { dryRun, sourceRoot, manifestPath, version } = parseBuildOptions(process.argv.slice(2));
+
   console.log(`\n${col(c.bold + c.magenta, 'wxKanban Kit — Build Release')}\n`);
   log('version', c.cyan, col(c.bold, version));
 
-  const outDir = path.join(root, 'releases', version);
+  const outDir = path.join(sourceRoot, 'releases', version);
   const tarPath = path.join(outDir, 'kit.tar.gz');
   const zipPath = path.join(outDir, 'kit.zip');
   const tarShaPath = `${tarPath}.sha256`;
@@ -462,7 +621,7 @@ async function main() {
   // @wxkanban/watermark resolved to a package with no dist/ (field report
   // 9cd91ed8, 2026-07-23). Any shared/<pkg> with a package.json `build` script
   // is now pre-built, so adding a third shared package needs no edit here.
-  const sharedRoot = path.join(root, 'shared');
+  const sharedRoot = path.join(sourceRoot, 'shared');
   const sharedPkgDirs = existsSync(sharedRoot)
     ? (await fsp.readdir(sharedRoot, { withFileTypes: true }))
         .filter((e) => e.isDirectory() && e.name !== 'node_modules')
@@ -508,15 +667,17 @@ async function main() {
 
   // ─── Collect ────────────────────────────────────────────────────────────
   log('scan', c.yellow, 'Scanning kit files...');
-  const files = await gatherKitFiles();
+  const files = await gatherKitFiles(sourceRoot);
   log('scan', c.green, `${files.length} files staged`);
 
   // Gate BEFORE packing, and in --dry-run too — a dry run is how this is checked ahead of a
   // release, so it has to be able to fail.
-  verifyPackagedScriptPaths(files);
+  verifyPackagedScriptPaths(files, sourceRoot);
   verifyWindowsHide(files);
+  // [SCOPE 176 / T001] The wxCode Kit is picked from the same list; `files` itself is not changed.
+  stageEdition(files, manifestPath);
 
-  if (DRY_RUN) {
+  if (dryRun) {
     console.log('');
     for (const { rel } of files) {
       console.log(`  ${col(c.dim, '+')}  ${rel}`);
@@ -524,6 +685,9 @@ async function main() {
     console.log(`\n${col(c.yellow, '  Dry run — no archives created.')}\n`);
     process.exit(0);
   }
+
+  // A missing archiver stops the build here, before anything is written.
+  await import('archiver');
 
   // ─── Create output dir ───────────────────────────────────────────────────
   await fsp.mkdir(outDir, { recursive: true });
@@ -560,7 +724,12 @@ async function main() {
   console.log('');
 }
 
-main().catch(err => {
-  log('error', c.red, err.message);
-  process.exit(1);
-});
+// Runs only when this file is the program, so a test can import it. Both sides are real paths: a
+// release started through a link must still build, not end with exit code 0 and no archive.
+if (process.argv[1] && existsSync(process.argv[1])
+  && realpathSync.native(process.argv[1]) === realpathSync.native(fileURLToPath(import.meta.url))) {
+  main().catch(err => {
+    log('error', c.red, err.message);
+    process.exit(1);
+  });
+}

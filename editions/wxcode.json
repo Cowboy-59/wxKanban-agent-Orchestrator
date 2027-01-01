@@ -1,0 +1,35 @@
+{
+  "edition": "wxcode",
+  "keepFolders": [
+    "_wxAI",
+    ".claude",
+    ".husky"
+  ],
+  "keep": [
+    "THIRD-PARTY-NOTICES.md",
+    "wxAIGit",
+    "wxAIGit.cmd",
+    "scripts/install-scope-hooks.mjs",
+    "scripts/wxkanban-scope-hook.mjs",
+    "scripts/watermark.mjs",
+    "scripts/wxaigit",
+    "shared/watermark/package.json",
+    "shared/watermark/dist"
+  ],
+  "leaveOut": [
+    "_wxAI/skills/wxDBAnalyze",
+    "_wxAI/skills/wxPreTest",
+    "_wxAI/skills/wxCreateTestPlan",
+    "_wxAI/commands/wxDBAnalyze.md",
+    "_wxAI/commands/wxCreateTestPlan.md",
+    ".claude/commands/wxDBAnalyze.md",
+    ".claude/commands/wxCreateTestPlan.md",
+    ".claude/commands/preTest.md"
+  ],
+  "rewrites": [],
+  "allowances": [],
+  "limits": {
+    "files": 600,
+    "bytes": 6000000
+  }
+}
