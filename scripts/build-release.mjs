@@ -2,11 +2,12 @@
 /**
  * build-release.mjs — Package the orchestrator kit for GitHub release.
  *
- * Produces four artifacts in releases/<version>/:
- *   kit.tar.gz          Unix install archive
- *   kit.tar.gz.sha256   SHA-256 sidecar (consumed by upgrade-kit.mjs)
- *   kit.zip             Windows install archive
- *   kit.zip.sha256      SHA-256 sidecar
+ * Produces eight artifacts in releases/<version>/, all of them or none:
+ *   kit.tar.gz                 Unix install archive
+ *   kit.tar.gz.sha256          SHA-256 sidecar (consumed by upgrade-kit.mjs)
+ *   kit.zip                    Windows install archive
+ *   kit.zip.sha256             SHA-256 sidecar
+ *   kit-wxcode.tar.gz, kit-wxcode.zip, and a .sha256 of each: the wxCode Kit
  *
  * Per-project files and customizable templates are excluded so archives
  * can be safely extracted over an existing install (spec 019 R15 AC2).
@@ -252,7 +253,7 @@ export async function gatherKitFiles(sourceRoot = root) {
 //                EDITION_GATES, and `allows` is the finding's `what` (an import as written, an extension,
 //                a left-out path as written)
 //   projectFiles optional: { path, reason }, a left-out path that in a page means the project's own file
-//   limits       read by the size gate
+//   limits       { files, bytes }: the most files and unpacked bytes the wxCode Kit may hold
 
 // The skills no kit edition may lose. This is a guard on the manifest, so it cannot live in the
 // manifest: an edit that drops a skill there would drop its guard in the same line.
@@ -627,26 +628,53 @@ export function runEditionGates(selected, manifest, gates = EDITION_GATES, leftO
 }
 // [SCOPE 176 / T005] END
 
+// [SCOPE 176 / T007] BEGIN — gate: the wxCode Kit is within the manifest's limits
+export function checkEditionSize(size, limits) {
+  return {
+    name: 'size',
+    title: `${size.files} of at most ${limits.files} files, ${size.bytes} of at most ${limits.bytes} bytes`,
+    checked: size.files,
+    allowed: 0,
+    failures: ['files', 'bytes'].filter((unit) => size[unit] > limits[unit])
+      .map((unit) => `${size[unit]} ${unit}, and the limit is ${limits[unit]}: ${size[unit] - limits[unit]} over`),
+  };
+}
+// [SCOPE 176 / T007] END
+
 // [SCOPE 176 / T005] BEGIN — prints one line per gate and every failure, and only then stops the build
+// [SCOPE 176 / T007] MODIFIED-BY — also reports the original kit's gates, which bring their own words
+// A gate of the original kit gives `line` and `stop` in place of name, title and counts: its line in the
+// report and the sentence that stops the build. `help` says how to repair its failures.
 export function reportEditionGates(results) {
-  for (const { name, title, checked, allowed, failures } of results) {
+  for (const { name, title, checked, allowed, failures, line, help = [] } of results) {
     log('gate', failures.length ? c.red : c.green,
-      `wxCode Kit ${name} — ${title}: ${checked} checked, ${failures.length} failed, ${allowed} allowed`);
+      line ?? `wxCode Kit ${name} — ${title}: ${checked} checked, ${failures.length} failed, ${allowed} allowed`);
     for (const failure of failures) process.stdout.write(`    ${col(c.red, '✗')}  ${failure}\n`);
+    for (const text of help) process.stdout.write(`  ${col(c.dim, text)}\n`);
   }
   const failed = results.filter((result) => result.failures.length);
-  if (failed.length) {
-    const count = failed.reduce((sum, result) => sum + result.failures.length, 0);
-    throw new Error(`release blocked — the wxCode Kit has ${count} failure(s) in: ${failed.map((r) => r.name).join(', ')}`);
+  const stops = failed.filter((result) => result.stop).map((result) => result.stop);
+  const edition = failed.filter((result) => !result.stop);
+  if (edition.length) {
+    const count = edition.reduce((sum, result) => sum + result.failures.length, 0);
+    stops.push(`release blocked — the wxCode Kit has ${count} failure(s) in: ${edition.map((r) => r.name).join(', ')}`);
   }
+  if (stops.length) throw new Error(stops.join('; '));
 }
 // [SCOPE 176 / T005] END
 
 // [SCOPE 176 / T001] BEGIN — selects the wxCode Kit, prints what is left out, and stops on a problem
 // [SCOPE 176 / T005] MODIFIED-BY — a manifest problem is reported with the results of the gates, in one list
 // [SCOPE 176 / T006] MODIFIED-BY — applies the rewrites; returns the rewritten files, which are what to pack
-export function stageEdition(files, manifestPath) {
-  const manifest = readEditionManifest(manifestPath);
+// [SCOPE 176 / T007] MODIFIED-BY — adds the size gate, and reports `kitResults`, the original kit's gates, in the same list
+export function stageEdition(files, manifestPath, kitResults = []) {
+  let manifest;
+  try {
+    manifest = readEditionManifest(manifestPath);
+  } catch (err) {
+    const title = 'the manifest can be read (the other wxCode Kit gates need it and did not run)';
+    reportEditionGates([...kitResults, { name: 'manifest', title, checked: 1, allowed: 0, failures: [err.message] }]);
+  }
   const { selected, leftOut, problems } = selectEditionFiles(files, manifest);
 
   log('wxcode', c.cyan, 'Left out of the wxCode Kit:');
@@ -658,9 +686,11 @@ export function stageEdition(files, manifestPath) {
   const size = measureFiles(rewritten.files);
   log('wxcode', c.cyan, `${size.files} files staged for the wxCode Kit, ${size.bytes} bytes, ${rewritten.files.filter((f) => f.text !== undefined).length} rewritten`);
   reportEditionGates([
+    ...kitResults,
     { name: 'manifest', title: 'the manifest fits the source tree', checked: files.length, allowed: 0, failures: problems },
     { name: 'rewrites', title: 'every rewrite matches a kept file', checked: manifest.rewrites.length, allowed: 0, failures: rewritten.problems },
     ...runEditionGates(rewritten.files, manifest, EDITION_GATES, leftOut),
+    checkEditionSize(size, manifest.limits),
   ]);
   return rewritten.files;
 }
@@ -741,23 +771,23 @@ function verifyPackagedScriptPaths(files, sourceRoot = root) {
     }
   }
 
+  // [SCOPE 176 / T007] Returned, not printed or thrown, so every gate is reported when one fails.
   if (failures.length) {
-    console.log('');
-    log('gate', c.red, col(c.bold, `${failures.length} package.json script path(s) are not in the archive:`));
-    for (const { name, path: p } of failures) {
-      console.log(`    ${col(c.red, '✗')}  ${col(c.bold, name)}  →  ${p}`);
-    }
-    console.log('');
-    console.log(`  ${col(c.dim, 'Fix by shipping the file (KIT_INCLUDE_DIRS / KIT_INCLUDE_FILES, or copy it into')}`);
-    console.log(`  ${col(c.dim, 'this repo), or by removing the script entry in sync-to-orchestrator.mjs\'s')}`);
-    console.log(`  ${col(c.dim, 'FORBIDDEN_KIT_SCRIPTS. Editing only this repo\'s package.json will regress on')}`);
-    console.log(`  ${col(c.dim, 'the next sync, which re-mirrors wxKanban\'s manifest.')}`);
-    console.log('');
-    throw new Error('release blocked — the archive does not contain every script it advertises');
+    return {
+      line: col(c.bold, `${failures.length} package.json script path(s) are not in the archive:`),
+      failures: failures.map(({ name, path: p }) => `${col(c.bold, name)}  →  ${p}`),
+      help: [
+        'Fix by shipping the file (KIT_INCLUDE_DIRS / KIT_INCLUDE_FILES, or copy it into',
+        'this repo), or by removing the script entry in sync-to-orchestrator.mjs\'s',
+        'FORBIDDEN_KIT_SCRIPTS. Editing only this repo\'s package.json will regress on',
+        'the next sync, which re-mirrors wxKanban\'s manifest.',
+      ],
+      stop: 'release blocked — the archive does not contain every script it advertises',
+    };
   }
 
   const checked = Object.values(scripts).reduce((n, cmd) => n + extractKitOwnedPaths(cmd).length, 0);
-  log('gate', c.green, `${checked} kit-owned script path(s) resolve in the staged archive`);
+  return { line: `${checked} kit-owned script path(s) resolve in the staged archive`, failures };
 }
 
 // ─── Integrity gate: every spawn in a shipped script must hide its console ────
@@ -823,24 +853,36 @@ function verifyWindowsHide(files) {
     if (hides < calls) failures.push({ rel, calls, hides });
   }
 
+  // [SCOPE 176 / T007] Returned, not printed or thrown, so every gate is reported when one fails.
   if (failures.length) {
-    console.log('');
-    log('gate', c.red, col(c.bold, `${failures.length} shipped script(s) spawn without windowsHide:`));
-    for (const { rel, calls, hides } of failures) {
-      console.log(`    ${col(c.red, '✗')}  ${col(c.bold, rel)}  —  ${calls} spawn site(s), ${hides} windowsHide`);
-    }
-    console.log('');
-    console.log(`  ${col(c.dim, 'On Windows each un-hidden spawn opens a console window that never closes.')}`);
-    console.log(`  ${col(c.dim, 'Add `windowsHide: true` to the options object at each site — inherited stdio')}`);
-    console.log(`  ${col(c.dim, 'still carries the output, and `detached`/`shell` can stay. See init.mjs for the')}`);
-    console.log(`  ${col(c.dim, 'proven pattern. If a site genuinely cannot hide, add a `// windows-hide-exempt:')}`);
-    console.log(`  ${col(c.dim, '<reason>` comment to the file so the exception is recorded rather than silent.')}`);
-    console.log('');
-    throw new Error('release blocked — a shipped script spawns a visible console window on Windows');
+    return {
+      line: col(c.bold, `${failures.length} shipped script(s) spawn without windowsHide:`),
+      failures: failures.map(({ rel, calls, hides }) => `${col(c.bold, rel)}  —  ${calls} spawn site(s), ${hides} windowsHide`),
+      help: [
+        'On Windows each un-hidden spawn opens a console window that never closes.',
+        'Add `windowsHide: true` to the options object at each site — inherited stdio',
+        'still carries the output, and `detached`/`shell` can stay. See init.mjs for the',
+        'proven pattern. If a site genuinely cannot hide, add a `// windows-hide-exempt:',
+        '<reason>` comment to the file so the exception is recorded rather than silent.',
+      ],
+      stop: 'release blocked — a shipped script spawns a visible console window on Windows',
+    };
   }
 
-  log('gate', c.green, `${checked} shipped script(s) with spawn sites all hide the console`);
+  return { line: `${checked} shipped script(s) with spawn sites all hide the console`, failures };
 }
+
+// [SCOPE 176 / T007] BEGIN — runs the original kit's gates; one result per gate, nothing thrown
+export function runKitGates(files, sourceRoot = root) {
+  return [() => verifyPackagedScriptPaths(files, sourceRoot), () => verifyWindowsHide(files)].map((gate) => {
+    try {
+      return gate();
+    } catch (err) {
+      return { line: 'a gate of the original kit could not run:', failures: [err.message], stop: err.message };
+    }
+  });
+}
+// [SCOPE 176 / T007] END
 
 // ─── SHA-256 of a file ────────────────────────────────────────────────────────
 async function sha256File(filePath) {
@@ -857,40 +899,80 @@ async function sha256File(filePath) {
 // Every other file keeps its on-disk mode (null = archiver's stats fallback).
 export function kitFileMode(rel) { const p = rel.replace(/\\/g, '/'); return p === 'wxAIGit' || p.endsWith('.sh') || p.startsWith('.husky/') ? 0o755 : null; }
 
-// ─── Create tar.gz archive ───────────────────────────────────────────────────
-// `archiver` is loaded where it is used, so a dry run and a test need no installed package.
-async function createTarGz(files, outPath) {
-  const { default: archiver } = await import('archiver');
-  return new Promise((resolve, reject) => {
-    const out = createWriteStream(outPath);
-    const arc = archiver('tar', { gzip: true, gzipOptions: { level: 9 } });
-    out.on('close', resolve);
-    out.on('error', reject);
-    arc.on('error', reject);
-    arc.pipe(out);
-    for (const { full, rel } of files) {
-      arc.file(full, { name: rel, mode: kitFileMode(rel) });
-    }
-    arc.finalize();
-  });
-}
+// ─── Create the archives ─────────────────────────────────────────────────────
+const ARCHIVE_FORMATS = [
+  { ending: 'tar.gz', type: 'tar', options: { gzip: true, gzipOptions: { level: 9 } } },
+  { ending: 'zip', type: 'zip', options: { zlib: { level: 9 } } },
+];
+const RELEASE_FILES = ['kit', 'kit-wxcode'].flatMap((edition) =>
+  ARCHIVE_FORMATS.flatMap(({ ending }) => [`${edition}.${ending}`, `${edition}.${ending}.sha256`]));
 
-// ─── Create zip archive ───────────────────────────────────────────────────────
-async function createZip(files, outPath) {
-  const { default: archiver } = await import('archiver');
-  return new Promise((resolve, reject) => {
-    const out = createWriteStream(outPath);
-    const arc = archiver('zip', { zlib: { level: 9 } });
-    out.on('close', resolve);
-    out.on('error', reject);
-    arc.on('error', reject);
-    arc.pipe(out);
-    for (const { full, rel } of files) {
-      arc.file(full, { name: rel, mode: kitFileMode(rel) });
-    }
-    arc.finalize();
-  });
+// [SCOPE 176 / T007] BEGIN — writes one archive; a file with a `text` is packed with that text and its own mode
+async function writeArchive(arc, files, outPath) {
+  const out = createWriteStream(outPath);
+  try {
+    await new Promise((resolve, reject) => {
+      out.on('close', resolve);
+      out.on('error', reject);
+      arc.on('error', reject);
+      // After a warning archiver would finish an archive that lacks a file.
+      arc.on('warning', reject);
+      arc.pipe(out);
+      // Read here and not with arc.file(): a file archiver cannot open ends the process with an error
+      // nothing can catch. A null mode means the mode in `stats`.
+      for (const { full, rel, text } of files) {
+        arc.append(text ?? readFileSync(full), { name: rel, mode: kitFileMode(rel), stats: statSync(full) });
+      }
+      arc.finalize().catch(reject);
+    });
+  } catch (err) {
+    // Not arc.destroy() or arc.abort(): with entries waiting, both end the process with an error from
+    // archiver's inner streams that nothing can catch, and the temporary folder would stay.
+    arc.unpipe(out);
+    out.destroy();
+    throw err;
+  }
 }
+// [SCOPE 176 / T007] END
+
+// [SCOPE 176 / T007] BEGIN — removes the archives and .sha256 files of both editions, and nothing else
+async function removeReleaseFiles(outDir) {
+  for (const name of RELEASE_FILES) await fsp.rm(path.join(outDir, name), { recursive: true, force: true });
+}
+// [SCOPE 176 / T007] END
+
+// [SCOPE 176 / T007] BEGIN — writes the 8 release files into outDir, or none of them
+// They are made in a temporary folder beside outDir, so moving them is a rename on one file system.
+async function writeReleaseFiles(editions, outDir) {
+  // Loaded here, so a dry run and a test need no installed package; a missing one stops before any write.
+  const { default: archiver } = await import('archiver');
+  const releases = path.dirname(outDir);
+  await fsp.mkdir(releases, { recursive: true });
+  const building = await fsp.mkdtemp(path.join(releases, '.building-'));
+  try {
+    for (const [edition, files] of Object.entries(editions)) {
+      for (const { ending, type, options } of ARCHIVE_FORMATS) {
+        const name = `${edition}.${ending}`;
+        const archive = path.join(building, name);
+        log('pack', c.yellow, `Creating ${name}...`);
+        await writeArchive(archiver(type, options), files, archive);
+        const sha = await sha256File(archive);
+        await fsp.writeFile(`${archive}.sha256`, `${sha}  ${name}\n`, 'utf8');
+        log('pack', c.green, `${name}  ${(statSync(archive).size / 1024 / 1024).toFixed(2)} MB  ${sha.slice(0, 12)}...`);
+      }
+    }
+    await fsp.mkdir(outDir, { recursive: true });
+    try {
+      for (const name of RELEASE_FILES) await fsp.rename(path.join(building, name), path.join(outDir, name));
+    } catch (err) {
+      await removeReleaseFiles(outDir);
+      throw err;
+    }
+  } finally {
+    await fsp.rm(building, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+// [SCOPE 176 / T007] END
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 async function main() {
@@ -900,12 +982,11 @@ async function main() {
   log('version', c.cyan, col(c.bold, version));
 
   const outDir = path.join(sourceRoot, 'releases', version);
-  const tarPath = path.join(outDir, 'kit.tar.gz');
-  const zipPath = path.join(outDir, 'kit.zip');
-  const tarShaPath = `${tarPath}.sha256`;
-  const zipShaPath = `${zipPath}.sha256`;
 
   log('output', c.cyan, `releases/${version}/`);
+
+  // [SCOPE 176 / T007] An earlier build's archives must not be left for a release when this one fails.
+  if (!dryRun) await removeReleaseFiles(outDir);
 
   // ─── Pre-build every shared/* package so its dist/ ships in the archive ───
   // Spec 029 / v1.2.8 — wxkanban-agent's `@wxkanban/preflight` file: dependency
@@ -972,10 +1053,9 @@ async function main() {
 
   // Gate BEFORE packing, and in --dry-run too — a dry run is how this is checked ahead of a
   // release, so it has to be able to fail.
-  verifyPackagedScriptPaths(files, sourceRoot);
-  verifyWindowsHide(files);
   // [SCOPE 176 / T001] The wxCode Kit is picked from the same list; `files` itself is not changed.
-  stageEdition(files, manifestPath);
+  // [SCOPE 176 / T007] One report for the gates of both editions; a failure of any stops the build here.
+  const wxcodeFiles = stageEdition(files, manifestPath, runKitGates(files, sourceRoot));
 
   if (dryRun) {
     console.log('');
@@ -986,41 +1066,20 @@ async function main() {
     process.exit(0);
   }
 
-  // A missing archiver stops the build here, before anything is written.
-  await import('archiver');
-
-  // ─── Create output dir ───────────────────────────────────────────────────
-  await fsp.mkdir(outDir, { recursive: true });
-
-  // ─── tar.gz ──────────────────────────────────────────────────────────────
-  log('pack', c.yellow, 'Creating kit.tar.gz...');
-  await createTarGz(files, tarPath);
-  const tarBytes = statSync(tarPath).size;
-  const tarSha = await sha256File(tarPath);
-  await fsp.writeFile(tarShaPath, `${tarSha}  kit.tar.gz\n`, 'utf8');
-  log('pack', c.green, `kit.tar.gz  ${(tarBytes / 1024 / 1024).toFixed(2)} MB  ${tarSha.slice(0, 12)}...`);
-
-  // ─── zip ─────────────────────────────────────────────────────────────────
-  log('pack', c.yellow, 'Creating kit.zip...');
-  await createZip(files, zipPath);
-  const zipBytes = statSync(zipPath).size;
-  const zipSha = await sha256File(zipPath);
-  await fsp.writeFile(zipShaPath, `${zipSha}  kit.zip\n`, 'utf8');
-  log('pack', c.green, `kit.zip     ${(zipBytes / 1024 / 1024).toFixed(2)} MB  ${zipSha.slice(0, 12)}...`);
+  await writeReleaseFiles({ kit: files, 'kit-wxcode': wxcodeFiles }, outDir);
 
   // ─── Summary ─────────────────────────────────────────────────────────────
   console.log(`\n${col(c.bold, '  Release artifacts:')}`);
-  for (const f of ['kit.tar.gz', 'kit.tar.gz.sha256', 'kit.zip', 'kit.zip.sha256']) {
+  for (const f of RELEASE_FILES) {
     console.log(`    ${col(c.green, '✓')}  releases/${version}/${f}`);
   }
 
   console.log(`\n${col(c.bold, '  GitHub release checklist:')}`);
   console.log(`    1. Commit + tag:   ${col(c.cyan, `git tag ${version} && git push origin ${version}`)}`);
   console.log(`    2. Create release: ${col(c.cyan, `gh release create ${version} --title "Kit ${version}" --generate-notes \\`)}`);
-  console.log(`       ${col(c.cyan, `  releases/${version}/kit.tar.gz \\`)}`);
-  console.log(`       ${col(c.cyan, `  releases/${version}/kit.tar.gz.sha256 \\`)}`);
-  console.log(`       ${col(c.cyan, `  releases/${version}/kit.zip \\`)}`);
-  console.log(`       ${col(c.cyan, `  releases/${version}/kit.zip.sha256`)}`);
+  for (const f of RELEASE_FILES) {
+    console.log(`       ${col(c.cyan, `  releases/${version}/${f}${f === RELEASE_FILES.at(-1) ? '' : ' \\'}`)}`);
+  }
   console.log('');
 }
 

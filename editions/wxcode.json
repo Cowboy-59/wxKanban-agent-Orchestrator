@@ -352,7 +352,7 @@
     { "gate": "pages", "file": "_wxAI/reference/project-setup.md", "allows": "npm install", "reason": "the developer setup of the wxKanban application itself, not the kit" }
   ],
   "limits": {
-    "files": 600,
-    "bytes": 6000000
+    "files": 540,
+    "bytes": 5200000
   }
 }

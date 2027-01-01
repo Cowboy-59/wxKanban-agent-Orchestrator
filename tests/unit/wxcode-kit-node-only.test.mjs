@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  EDITION_GATES, findPackageImports, findTypeScriptFiles, gatherKitFiles, readEditionManifest, reportEditionGates,
+  applyRewrites, EDITION_GATES, findPackageImports, findTypeScriptFiles, gatherKitFiles, readEditionManifest, reportEditionGates,
   requireBuiltPackages, runEditionGates, selectEditionFiles,
 } from '../../scripts/build-release.mjs';
 
@@ -229,11 +229,12 @@ describe('the report and the dry run', () => {
 describe('an unpacked wxCode Kit', () => {
   it('loads every script with no node_modules and no module-not-found error', async () => {
     const manifest = readEditionManifest(path.join(SOURCE, 'editions', 'wxcode.json'));
-    const { selected } = selectEditionFiles(await gatherKitFiles(SOURCE), manifest);
+    // The rewritten files, as the archives hold them; wxcode-kit-archives.test.mjs checks that they do.
+    const { files: selected } = applyRewrites(selectEditionFiles(await gatherKitFiles(SOURCE), manifest).selected, manifest);
     const kit = path.join(tmp, 'kit');
-    for (const { full, rel } of selected) {
+    for (const { full, rel, text } of selected) {
       fs.mkdirSync(path.dirname(path.join(kit, rel)), { recursive: true });
-      fs.copyFileSync(full, path.join(kit, rel));
+      fs.writeFileSync(path.join(kit, rel), text ?? fs.readFileSync(full));
     }
     fs.mkdirSync(path.join(tmp, 'home'));
     const guard = path.join(tmp, 'guard.mjs');
