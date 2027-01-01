@@ -14,7 +14,8 @@
  * Usage:
  *   node scripts/build-release.mjs                   # uses package.json version
  *   node scripts/build-release.mjs --version v0.1.2  # explicit tag
- *   node scripts/build-release.mjs --dry-run         # show what would be staged
+ *   node scripts/build-release.mjs --dry-run         # run every gate and show what would be staged; it
+ *                                                    # builds nothing, so shared/<pkg>/dist must be there
  *   node scripts/build-release.mjs --source <dir>    # build another tree (package.json, editions/ and
  *                                                    # releases/ are then those of that tree)
  *   node scripts/build-release.mjs --manifest <file> # another edition manifest for the wxCode Kit
@@ -22,8 +23,10 @@
  * What the wxCode Kit holds is set by editions/wxcode.json, never by a list in this file (SPEC-176 FR-002).
  */
 
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, promises as fsp, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -242,7 +245,9 @@ export async function gatherKitFiles(sourceRoot = root) {
 //   keepFolders  folders kept whole, except for what leaveOut names
 //   keep         paths kept outside those folders; everything else outside them is left out
 //   leaveOut     paths left out, whatever keepFolders and keep say
-//   rewrites, allowances, limits  read by the page, Node-only and size gates
+//   allowances   what a gate lets through: { gate, file, allows, reason }. `gate` is a name in
+//                EDITION_GATES, and `allows` is the finding's `what` (an import as written, an extension)
+//   rewrites, limits  read by the page and size gates
 
 // The skills no kit edition may lose. This is a guard on the manifest, so it cannot live in the
 // manifest: an edit that drops a skill there would drop its guard in the same line.
@@ -253,6 +258,7 @@ export const PROTECTED_SKILLS = [
 ];
 
 // [SCOPE 176 / T001] BEGIN — reads and checks the shape of an edition manifest
+// [SCOPE 176 / T005] MODIFIED-BY — an allowance must name its gate, file, what it allows and a reason
 export function readEditionManifest(manifestPath) {
   const fail = (what) => { throw new Error(`edition manifest ${manifestPath}: ${what}`); };
 
@@ -272,6 +278,13 @@ export function readEditionManifest(manifestPath) {
       const plain = typeof entry === 'string' && !entry.includes('\\')
         && entry.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
       if (!plain) fail(`"${part}" entry ${JSON.stringify(entry)} is not a plain path from the project root`);
+    }
+  }
+  for (const allowance of manifest.allowances) {
+    for (const field of ['gate', 'file', 'allows', 'reason']) {
+      if (typeof allowance?.[field] !== 'string' || !allowance[field].trim()) {
+        fail(`"allowances" entry ${JSON.stringify(allowance)} has no ${field}`);
+      }
     }
   }
   for (const limit of ['files', 'bytes']) {
@@ -360,23 +373,192 @@ export function measureFiles(files) {
 }
 // [SCOPE 176 / T001] END
 
+// ─── The wxCode Kit's gates ───────────────────────────────────────────────────
+// A gate is { name, title, find }. `find(selected, manifest)` returns { checked, findings }: how many
+// files it read, and one finding { file, what, message } per failure. To add a gate, add it to
+// EDITION_GATES; allowances, the report and the stop are the same for all.
+
+// [SCOPE 176 / T005] BEGIN — what each script loads, read by Node's own parser; runs in a child process
+// Sample source held as text must not count as an import, so no pattern decides alone. Static imports
+// are what V8 found when it compiled the module, without running it. A `require` or `import()` call
+// is found by pattern and then proven: with a `#` put before it the file no longer compiles when it is
+// code, and still does when it stands in a string, a template, a comment or a regular expression.
+function parseScripts(require) {
+  const vm = require('node:vm');
+  const CALL = /(?<![\w$])(?<!(?<!\.\.)\.)(require|import)(?:\s|\/\*[^]*?\*\/)*\((?:\s|\/\*[^]*?\*\/)*(['"`])([^'"`\n$]+)\2/g;
+
+  const asModule = (code) => {
+    const compiled = new vm.SourceTextModule(code);
+    return compiled.moduleRequests?.map((request) => request.specifier) ?? [...compiled.dependencySpecifiers];
+  };
+  const asCommonJs = (code) => {
+    vm.compileFunction(code.replace(/^#!/, '//'), ['exports', 'require', 'module', '__filename', '__dirname']);
+    return [];
+  };
+  const compile = (rel, code) => {
+    if (rel.endsWith('.mjs')) return asModule(code);
+    if (rel.endsWith('.cjs')) return asCommonJs(code);
+    try {
+      return asModule(code);
+    } catch (asModuleError) {
+      try { return asCommonJs(code); } catch { throw asModuleError; }
+    }
+  };
+
+  const read = ({ rel, code }) => {
+    let imports;
+    try {
+      imports = compile(rel, code);
+    } catch (err) {
+      return { rel, error: err.message, loads: [] };
+    }
+    const loads = [...new Set(imports)].map((specifier) => ({ kind: 'import', specifier }));
+    for (const call of code.matchAll(CALL)) {
+      let isCode = false;
+      try { compile(rel, `${code.slice(0, call.index)}# ${code.slice(call.index)}`); } catch { isCode = true; }
+      if (isCode) loads.push({ kind: call[1] === 'require' ? 'require' : 'dynamic import', specifier: call[3] });
+    }
+    return { rel, loads };
+  };
+
+  const scripts = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+  process.stdout.write(JSON.stringify(scripts.map(read)));
+}
+// [SCOPE 176 / T005] END
+
+// [SCOPE 176 / T005] BEGIN — gate: every kept script loads only Node built-ins and kept files
+// A dynamic import of a package passes: that is how a script uses an optional one. A dynamic import of
+// a relative path does not, because a file the kit itself should hold is never optional.
+export function findPackageImports(selected) {
+  const scripts = selected.filter((f) => /\.(?:mjs|cjs|js)$/.test(f.rel));
+  const run = spawnSync(process.execPath,
+    ['--experimental-vm-modules', '--no-warnings', '-e', `(${parseScripts})(require)`],
+    {
+      input: JSON.stringify(scripts.map((f) => ({ rel: f.rel, code: readFileSync(f.full, 'utf8') }))),
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 60_000,
+      windowsHide: true,
+    });
+  if (run.status !== 0) throw new Error(`the kept scripts could not be parsed: ${run.error?.message ?? run.stderr}`);
+
+  const kept = new Set(selected.map((f) => f.rel));
+  const findings = [];
+  for (const { rel, error, loads } of JSON.parse(run.stdout)) {
+    if (error) findings.push({ file: rel, what: 'syntax', message: `Node cannot parse it (${error})` });
+    for (const { kind, specifier } of loads) {
+      if (/^\.{1,2}(?:\/|$)/.test(specifier)) {
+        const target = path.posix.join(path.posix.dirname(rel), specifier.replace(/[?#].*$/, ''));
+        // Only `require` tries other endings; an import names the exact file.
+        const endings = kind === 'require' ? ['', '.js', '.json', '/index.js'] : [''];
+        if (!endings.some((ending) => kept.has(`${target}${ending}`))) {
+          findings.push({ file: rel, what: specifier, message: `${kind} of "${specifier}", and the wxCode Kit does not hold ${target}` });
+        }
+      } else if (kind !== 'dynamic import' && !isBuiltin(specifier)) {
+        findings.push({ file: rel, what: specifier, message: `${kind} of "${specifier}", which is not part of Node` });
+      }
+    }
+  }
+  return { checked: scripts.length, findings };
+}
+// [SCOPE 176 / T005] END
+
+// [SCOPE 176 / T005] BEGIN — gate: no kept file is TypeScript (a .d.ts file counts)
+export function findTypeScriptFiles(selected) {
+  const findings = selected.filter((f) => /\.[cm]?tsx?$/i.test(f.rel)).map((f) => {
+    const what = path.posix.extname(f.rel);
+    return { file: f.rel, what, message: `a ${what} file, which needs a compiler` };
+  });
+  return { checked: selected.length, findings };
+}
+// [SCOPE 176 / T005] END
+
+export const EDITION_GATES = [
+  { name: 'node-only', title: 'every script runs on Node alone', find: findPackageImports },
+  { name: 'typescript', title: 'no TypeScript file', find: findTypeScriptFiles },
+];
+
+// [SCOPE 176 / T005] BEGIN — runs every gate and applies the allowances; one result per gate, nothing thrown
+// An allowance that lets nothing through is a failure of its gate: left in, it would hide a later one.
+export function runEditionGates(selected, manifest, gates = EDITION_GATES) {
+  const results = gates.map(({ name, title, find }) => {
+    let found;
+    try {
+      found = find(selected, manifest);
+    } catch (err) {
+      return { name, title, checked: 0, allowed: 0, failures: [`the gate could not run: ${err.message}`] };
+    }
+    const { checked, findings } = found;
+    const own = manifest.allowances.filter((a) => a.gate === name);
+    const isAllowed = (finding) => own.some((a) => a.file === finding.file && a.allows === finding.what);
+    const refused = findings.filter((finding) => !isAllowed(finding));
+    const failures = refused.map((finding) => `${finding.file}: ${finding.message}`);
+    for (const { file, allows } of own) {
+      if (!findings.some((finding) => finding.file === file && finding.what === allows)) {
+        failures.push(`the allowance of "${allows}" in ${file} matches nothing`);
+      }
+    }
+    return { name, title, checked, allowed: findings.length - refused.length, failures };
+  });
+
+  const unknown = manifest.allowances.filter((a) => !gates.some((gate) => gate.name === a.gate));
+  if (unknown.length) {
+    results.push({
+      name: 'allowances',
+      title: 'every allowance names a gate',
+      checked: manifest.allowances.length,
+      allowed: 0,
+      failures: unknown.map((a) => `the allowance for ${a.file} names no gate there is: ${a.gate}`),
+    });
+  }
+  return results;
+}
+// [SCOPE 176 / T005] END
+
+// [SCOPE 176 / T005] BEGIN — prints one line per gate and every failure, and only then stops the build
+export function reportEditionGates(results) {
+  for (const { name, title, checked, allowed, failures } of results) {
+    log('gate', failures.length ? c.red : c.green,
+      `wxCode Kit ${name} — ${title}: ${checked} checked, ${failures.length} failed, ${allowed} allowed`);
+    for (const failure of failures) process.stdout.write(`    ${col(c.red, '✗')}  ${failure}\n`);
+  }
+  const failed = results.filter((result) => result.failures.length);
+  if (failed.length) {
+    const count = failed.reduce((sum, result) => sum + result.failures.length, 0);
+    throw new Error(`release blocked — the wxCode Kit has ${count} failure(s) in: ${failed.map((r) => r.name).join(', ')}`);
+  }
+}
+// [SCOPE 176 / T005] END
+
 // [SCOPE 176 / T001] BEGIN — selects the wxCode Kit, prints what is left out, and stops on a problem
+// [SCOPE 176 / T005] MODIFIED-BY — a manifest problem is reported with the results of the gates, in one list
 export function stageEdition(files, manifestPath) {
-  const { selected, leftOut, problems } = selectEditionFiles(files, readEditionManifest(manifestPath));
+  const manifest = readEditionManifest(manifestPath);
+  const { selected, leftOut, problems } = selectEditionFiles(files, manifest);
 
   log('wxcode', c.cyan, 'Left out of the wxCode Kit:');
   for (const row of leftOut) {
     const size = measureFiles(row.files);
     process.stdout.write(`    ${col(c.dim, '-')}  ${row.entry}  (${size.files} files, ${size.bytes} bytes)\n`);
   }
-  if (problems.length) {
-    for (const problem of problems) log('gate', c.red, problem);
-    throw new Error(`release blocked — the wxCode Kit does not match its manifest: ${problems.join('; ')}`);
-  }
-  log('wxcode', c.green, `${selected.length} files staged for the wxCode Kit`);
+  const size = measureFiles(selected);
+  log('wxcode', c.cyan, `${size.files} files staged for the wxCode Kit, ${size.bytes} bytes`);
+  reportEditionGates([
+    { name: 'manifest', title: 'the manifest fits the source tree', checked: files.length, allowed: 0, failures: problems },
+    ...runEditionGates(selected, manifest),
+  ]);
   return selected;
 }
 // [SCOPE 176 / T001] END
+
+// [SCOPE 176 / T005] BEGIN — a dry run installs and compiles nothing, so it needs each shared package built
+export function requireBuiltPackages(packageDirs) {
+  const unbuilt = packageDirs.filter((dir) => !existsSync(path.join(dir, 'dist'))).map((dir) => `shared/${path.basename(dir)}`);
+  if (unbuilt.length) {
+    throw new Error(`a dry run does not build shared packages, and these have no dist folder: ${unbuilt.join(', ')}`);
+  }
+}
+// [SCOPE 176 / T005] END
 
 // ─── Integrity gate: every packed script path must exist in the archive ──────
 // SCOPE-121 Amendment A / FR-013 (T016). The kit's root package.json is mirrored verbatim from
@@ -637,7 +819,10 @@ async function main() {
         })
     : [];
 
-  if (sharedPkgDirs.length) {
+  // [SCOPE 176 / T005] A dry run packs nothing: it reads the dist folders as they are.
+  if (dryRun) {
+    requireBuiltPackages(sharedPkgDirs);
+  } else if (sharedPkgDirs.length) {
     const { execSync } = await import('node:child_process');
     for (const pkgDir of sharedPkgDirs) {
       const name = path.basename(pkgDir);

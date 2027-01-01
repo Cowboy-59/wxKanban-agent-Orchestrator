@@ -14,7 +14,9 @@
     "scripts/watermark.mjs",
     "scripts/wxaigit",
     "shared/watermark/package.json",
-    "shared/watermark/dist"
+    "shared/watermark/dist/index.js",
+    "shared/watermark/dist/stamp.js",
+    "shared/watermark/dist/zero-width.js"
   ],
   "leaveOut": [
     "_wxAI/skills/wxDBAnalyze",

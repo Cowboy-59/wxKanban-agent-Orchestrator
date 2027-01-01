@@ -101,6 +101,7 @@ function makeTree() {
     '.husky/post-checkout', '.husky/post-merge', 'bin/wxkanban-agent', 'wxkanban-agent/package.json',
     'scripts/init.mjs', 'scripts/install-scope-hooks.mjs', 'scripts/wxkanban-scope-hook.mjs', 'scripts/watermark.mjs',
     'scripts/wxaigit/gitbranch.sh', 'shared/watermark/package.json', 'shared/watermark/dist/index.js',
+    'shared/watermark/dist/stamp.js', 'shared/watermark/dist/zero-width.js',
     'shared/watermark/src/index.ts', '_wxAI/commands/buildscope.md', '.claude/commands/buildscope.md',
     ...DATABASE_SKILL_PATHS.map((p) => (p.endsWith('.md') ? p : `${p}/SKILL.md`)),
     ...CONVERSION_SKILLS.flatMap((name) => [`.claude/${name}/SKILL.md`, `_wxAI/skills/${name}/SKILL.md`]),
@@ -286,8 +287,8 @@ describe('the original kit', () => {
       '_wxAI/skills/wxConversionScope/SKILL.md', '_wxAI/skills/wxCreateTestPlan/SKILL.md', '_wxAI/skills/wxDBAnalyze/SKILL.md',
       '_wxAI/skills/wxPreTest/SKILL.md', 'bin/wxkanban-agent', 'package-lock.json', 'package.json', 'scripts/init.mjs',
       'scripts/install-scope-hooks.mjs', 'scripts/watermark.mjs', 'scripts/wxaigit/gitbranch.sh',
-      'scripts/wxkanban-scope-hook.mjs', 'shared/watermark/dist/index.js', 'shared/watermark/package.json',
-      'shared/watermark/src/index.ts', 'wxAIGit', 'wxAIGit.cmd', 'wxkanban-agent/package.json',
+      'scripts/wxkanban-scope-hook.mjs', 'shared/watermark/dist/index.js', 'shared/watermark/dist/stamp.js',
+      'shared/watermark/dist/zero-width.js', 'shared/watermark/package.json', 'shared/watermark/src/index.ts', 'wxAIGit', 'wxAIGit.cmd', 'wxkanban-agent/package.json',
     ];
     expect(files.map((f) => f.rel).sort()).toEqual(expected.sort());
     expect(files.filter((f) => kitFileMode(f.rel) === 0o755).map((f) => f.rel).sort())
