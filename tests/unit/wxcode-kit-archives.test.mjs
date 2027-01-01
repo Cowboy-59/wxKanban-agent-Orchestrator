@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MASKER, MASKER_SOURCE, putMasker } from './wxcode-kit-masker-stand-in.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ARCHIVES = ['kit.tar.gz', 'kit.zip', 'kit-wxcode.tar.gz', 'kit-wxcode.zip'];
@@ -31,9 +32,11 @@ const LEFT_OUT = [
   '_wxAI/skills/wxDBAnalyze/SKILL.md', '_wxAI/skills/wxPreTest/SKILL.md', '_wxAI/skills/wxCreateTestPlan/SKILL.md',
   '_wxAI/commands/wxDBAnalyze.md', '_wxAI/commands/wxCreateTestPlan.md', '_wxAI/commands/sync-starter-kit.md',
   '.claude/commands/wxDBAnalyze.md', '.claude/commands/wxCreateTestPlan.md', '.claude/commands/preTest.md',
-  '.claude/commands/sync-starter-kit.md',
+  '.claude/commands/sync-starter-kit.md', MASKER_SOURCE,
 ];
+// The masker is the one kept file the original kit does not hold.
 const KEPT = [
+  MASKER,
   'THIRD-PARTY-NOTICES.md', 'wxAIGit', 'wxAIGit.cmd', '.husky/post-checkout', '.husky/post-merge', 'scripts/install-scope-hooks.mjs',
   'scripts/wxkanban-scope-hook.mjs', 'scripts/watermark.mjs', 'scripts/wxaigit/gitbranch.sh', 'shared/watermark/package.json',
   'shared/watermark/dist/index.js', 'shared/watermark/dist/stamp.js', 'shared/watermark/dist/zero-width.js',
@@ -184,6 +187,7 @@ beforeEach(() => {
   temp = path.join(tmp, 'temp');
   fs.mkdirSync(temp);
   for (const rel of [...LEFT_OUT, ...KEPT]) put(rel, rel.endsWith('package.json') ? '{}' : undefined);
+  putMasker(put);
   put('package.json', JSON.stringify({ version: '9.9.9', type: 'module', scripts: { 'kit:start': 'node scripts/kit-start.mjs' } }));
   put('scripts/build-release.mjs', fs.readFileSync(path.join(REPO, 'scripts', 'build-release.mjs'), 'utf8'));
   put('scripts/watermark.mjs', 'plain\n', 0o755);
@@ -225,7 +229,7 @@ describe.skipIf(!canReadArchives)('a whole build', () => {
     expect(build().status).toBe(0);
     for (const name of ['kit.tar.gz', 'kit.zip']) {
       const entries = await readArchive(name);
-      expect(Object.keys(entries).sort(), name).toEqual([...LEFT_OUT, ...KEPT].sort());
+      expect(Object.keys(entries).sort(), name).toEqual([...LEFT_OUT, ...KEPT].filter((rel) => rel !== MASKER).sort());
       expect(Object.keys(entries).filter((rel) => entries[rel].mode === 0o755).sort(), name).toEqual([...executable, ...onDisk].sort());
       for (const [rel, { data }] of Object.entries(entries)) expect(data.equals(fs.readFileSync(path.join(tree, rel))), `${name} ${rel}`).toBe(true);
     }
@@ -357,7 +361,7 @@ describe('the dry run', () => {
   const gateLines = (output) => output.split('\n').filter((line) => line.startsWith('[gate]'));
   const GATES = [
     'script path(s)', 'shipped script(s)', 'wxCode Kit manifest', 'wxCode Kit rewrites', 'wxCode Kit node-only', 'wxCode Kit typescript',
-    'wxCode Kit pages', 'wxCode Kit size',
+    'wxCode Kit pages', 'wxCode Kit masker', 'wxCode Kit size',
   ];
 
   it('prints one line per gate and writes nothing, also where an earlier build left its archives', () => {

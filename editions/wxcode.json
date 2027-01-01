@@ -34,6 +34,9 @@
     { "path": "package.json", "reason": "every Node project has its own; a page that names it means the project's file, not the kit's" },
     { "path": "package-lock.json", "reason": "every Node project has its own; a page that names it means the project's file, not the kit's" }
   ],
+  "onlyInEdition": [
+    "_wxAI/remote/redact.cjs"
+  ],
   "rewrites": [
     {
       "name": "W1 connect, command pages",
@@ -348,7 +351,7 @@
     {
       "name": "W10 withheld reply",
       "find": "the secret masker (wxkanban-agent/dist/redact.cjs) is missing, so the reply text was not posted. Ask the owner to build the kit.",
-      "replace": "the secret masker is not part of the wxCode Kit, so the reply text was not posted."
+      "replace": "the secret masker (_wxAI/remote/redact.cjs) is missing, so the reply text was not posted. Update the wxCode Kit to restore it."
     },
     {
       "name": "W11 package missing, render",
@@ -396,8 +399,8 @@
     { "gate": "pages", "file": "_wxAI/engine/restart.mjs", "allows": "wxkanban-agent", "reason": "a pattern that recognizes the agent's command in a session; nothing to run" },
     { "gate": "pages", "file": "_wxAI/research/orchestrator-kit-landscape-prd.md", "allows": "wxkanban-agent", "reason": "a research document that describes the original kit; left as it is, agreed with wxcode 2027-01-01" },
 
-    { "gate": "pages", "file": "_wxAI/remote/session-feed-worker.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the agent's secret masker at run time and posts no text without it (Q8)" },
-    { "gate": "pages", "file": "_wxAI/remote/session-inbox-lib.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the agent's secret masker at run time and withholds the reply without it (Q8)" },
+    { "gate": "pages", "file": "_wxAI/remote/session-feed-worker.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the kit's own masker in _wxAI/remote first; this second path is the original kit's built one, and nothing has to run in a wxcode folder" },
+    { "gate": "pages", "file": "_wxAI/remote/session-inbox-lib.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the kit's own masker in _wxAI/remote first; this second path is the original kit's built one, and nothing has to run in a wxcode folder" },
     { "gate": "pages", "file": "_wxAI/remote/session-inbox-lib.mjs", "allows": "wxkanban-agent/apps/remote-bridge/src/session-inbox.ts", "reason": "a source comment that names the agent's side of the protocol; nothing to run" },
     { "gate": "pages", "file": "_wxAI/remote/session-feed-hook.mjs", "allows": ".vscode/settings.json", "reason": "the project's own editor settings, not the kit's file" },
     { "gate": "pages", "file": "_wxAI/askgate/route.mjs", "allows": "wxkanban-agent/apps", "reason": "a source comment about the original kit; nothing to run" },

@@ -253,6 +253,8 @@ export async function gatherKitFiles(sourceRoot = root) {
 //                EDITION_GATES, and `allows` is the finding's `what` (an import as written, an extension,
 //                a left-out path as written, `npm run <name>`, a `kit:` name)
 //   projectFiles optional: { path, reason }, a left-out path that in a page means the project's own file
+//   onlyInEdition optional: files only the wxCode Kit holds; the original kit's archives leave them out.
+//                Each names one file, never a folder, and keepFolders or keep must keep it
 //   limits       { files, bytes }: the most files and unpacked bytes the wxCode Kit may hold
 
 // The skills no kit edition may lose. This is a guard on the manifest, so it cannot live in the
@@ -266,6 +268,7 @@ export const PROTECTED_SKILLS = [
 // [SCOPE 176 / T001] BEGIN — reads and checks the shape of an edition manifest
 // [SCOPE 176 / T005] MODIFIED-BY — an allowance must name its gate, file, what it allows and a reason
 // [SCOPE 176 / T006] MODIFIED-BY — checks the rewrites and the project files
+// [SCOPE 176 / T020] MODIFIED-BY — checks the files only the wxCode Kit holds
 export function readEditionManifest(manifestPath) {
   const fail = (what) => { throw new Error(`edition manifest ${manifestPath}: ${what}`); };
 
@@ -280,14 +283,16 @@ export function readEditionManifest(manifestPath) {
   for (const part of ['keepFolders', 'keep', 'leaveOut', 'rewrites', 'allowances']) {
     if (!Array.isArray(manifest[part])) fail(`"${part}" must be a list`);
   }
-  for (const part of ['keepFolders', 'keep', 'leaveOut']) {
-    for (const entry of manifest[part]) {
+  for (const part of ['projectFiles', 'onlyInEdition']) {
+    if (!Array.isArray(manifest[part] ?? [])) fail(`"${part}" must be a list`);
+  }
+  for (const part of ['keepFolders', 'keep', 'leaveOut', 'onlyInEdition']) {
+    for (const entry of manifest[part] ?? []) {
       const plain = typeof entry === 'string' && !entry.includes('\\')
         && entry.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
       if (!plain) fail(`"${part}" entry ${JSON.stringify(entry)} is not a plain path from the project root`);
     }
   }
-  if (!Array.isArray(manifest.projectFiles ?? [])) fail('"projectFiles" must be a list');
   for (const [part, fields] of [
     ['rewrites', ['name', 'find']],
     ['allowances', ['gate', 'file', 'allows', 'reason']],
@@ -341,6 +346,7 @@ export function findLostProtectedSkills(files, selected) {
 // Pure: it reads no file and throws nothing. `leftOut` has one row per left-out manifest entry, and
 // one per topmost path outside the kept ones that holds no selected file. `problems` are sentences
 // for the operator; any of them must stop the build.
+// [SCOPE 176 / T020] MODIFIED-BY — an `onlyInEdition` path that is no gathered or no selected file is a problem
 export function selectEditionFiles(files, manifest) {
   const { keepFolders, keep, leaveOut } = manifest;
   const kept = [...keepFolders, ...keep];
@@ -375,6 +381,13 @@ export function selectEditionFiles(files, manifest) {
       }
     }
   }
+  for (const entry of manifest.onlyInEdition ?? []) {
+    if (!files.some((f) => f.rel === entry)) {
+      problems.push(`"onlyInEdition" entry ${entry} matches no file in the source tree`);
+    } else if (!selected.some((f) => f.rel === entry)) {
+      problems.push(`"onlyInEdition" entry ${entry} is not among the wxCode Kit's files, so no kit would hold it`);
+    }
+  }
   for (const { skill, missing } of findLostProtectedSkills(files, selected)) {
     problems.push(missing.length
       ? `protected skill ${skill} must stay in every kit edition, and ${missing.length} of its files are left out (first: ${missing[0]})`
@@ -384,6 +397,13 @@ export function selectEditionFiles(files, manifest) {
   return { selected, leftOut: [...rows].map(([entry, own]) => ({ entry, files: own })), problems };
 }
 // [SCOPE 176 / T001] END
+
+// [SCOPE 176 / T020] BEGIN — the original kit's files: everything gathered, except what only the wxCode Kit holds
+export function withoutEditionOnlyFiles(files, manifest) {
+  const own = new Set(manifest.onlyInEdition ?? []);
+  return files.filter((f) => !own.has(f.rel));
+}
+// [SCOPE 176 / T020] END
 
 // [SCOPE 176 / T006] BEGIN — applies the manifest's rewrites to the wxCode Kit's copy of its files
 // Returns new entries and changes no file and no entry it was given, so the original kit packs the
@@ -427,7 +447,7 @@ export function measureFiles(files) {
 // ─── The wxCode Kit's gates ───────────────────────────────────────────────────
 // A gate is { name, title, find }. `find(selected, manifest, leftOut)` returns { checked, findings }:
 // how many files it read, and one finding { file, what, message } per failure, with a `line` where
-// there is one. `selected` holds the rewritten files, so a gate reads a file with readKitText and never
+// there is one. A finding with no `what` cannot be allowed. `selected` holds the rewritten files, so a gate reads a file with readKitText and never
 // from disk; `leftOut` has selectEditionFiles' rows. To add a gate, add it to EDITION_GATES; allowances,
 // the report and the stop are the same for all.
 
@@ -604,10 +624,68 @@ export function findPageProblems(selected, manifest, leftOut = []) {
 }
 // [SCOPE 176 / T006] END
 
+// [SCOPE 176 / T020] BEGIN — loads the masker and masks one sample; runs in a child process
+// A fresh process, so no earlier copy of the module answers, and `require` gives it Node's own modules only.
+function runMasker(require) {
+  const { isBuiltin } = require('node:module');
+  const { code, sample } = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+  const own = { exports: {} };
+  const load = (id) => {
+    if (!isBuiltin(id)) throw new Error(`it loads "${id}", which is not part of Node`);
+    return require(id);
+  };
+  require('node:vm').compileFunction(code, ['exports', 'require', 'module'])(own.exports, load, own);
+  process.stdout.write(JSON.stringify(own.exports.redactSecrets(sample).text ?? null));
+}
+// [SCOPE 176 / T020] END
+
+// [SCOPE 176 / T020] BEGIN — gate: the wxCode Kit holds a masker that is built from this tree's source and works
+// Its name is fixed here and not read from the manifest, and a finding has no `what`, so no manifest edit
+// and no allowance can let a missing or broken masker through.
+export function findMaskerProblems(selected, manifest, leftOut = []) {
+  const MASKER = '_wxAI/remote/redact.cjs';
+  const SOURCE = 'wxkanban-agent/apps/remote-bridge/src/redact.ts';
+  const masker = selected.find((f) => f.rel === MASKER);
+  if (!masker) return { checked: 0, findings: [{ file: MASKER, message: 'the secret masker is not among the wxCode Kit\'s files' }] };
+
+  const findings = [];
+  const fail = (message) => findings.push({ file: MASKER, message });
+  const code = readKitText(masker);
+
+  const source = leftOut.flatMap((row) => row.files).find((f) => f.rel === SOURCE);
+  const recorded = code.match(/^\/\/ source-sha256: ([0-9a-f]{64})$/m)?.[1];
+  if (!source) fail(`its source ${SOURCE} is not among the left-out files, so it cannot be compared`);
+  else if (!recorded) fail('it has no "// source-sha256:" line');
+  else {
+    // The same hash on a checkout with CRLF line ends.
+    const text = readFileSync(source.full, 'utf8').replace(/\r\n/g, '\n');
+    if (crypto.createHash('sha256').update(text, 'utf8').digest('hex') !== recorded) fail(`it was not built from this tree's ${SOURCE}`);
+  }
+
+  const madeUp = ['yca', 'made', 'up', 'value'].join('_');
+  const run = spawnSync(process.execPath, ['--no-warnings', '-e', `(${runMasker})(require)`], {
+    input: JSON.stringify({ code, sample: `before ${madeUp} after` }),
+    encoding: 'utf8',
+    timeout: 60_000,
+    windowsHide: true,
+  });
+  let masked;
+  try { masked = JSON.parse(run.stdout); } catch { /* it wrote no result */ }
+  if (run.status !== 0) {
+    fail(`it does not load and run on Node alone (${run.error?.message ?? run.stderr.match(/^\w*Error.*$/m)?.[0] ?? `exit code ${run.status}`})`);
+  } else if (typeof masked !== 'string' || !masked.includes('[redacted]') || masked.includes(madeUp)) {
+    fail('its redactSecrets does not mask a made-up token');
+  }
+  return { checked: 1, findings };
+}
+// [SCOPE 176 / T020] END
+
 export const EDITION_GATES = [
   { name: 'node-only', title: 'every script runs on Node alone', find: findPackageImports },
   { name: 'typescript', title: 'no TypeScript file', find: findTypeScriptFiles },
   { name: 'pages', title: 'no page names what the kit does not hold', find: findPageProblems },
+  // [SCOPE 176 / T020]
+  { name: 'masker', title: 'the secret masker is there, matches its source and works', find: findMaskerProblems },
 ];
 
 // [SCOPE 176 / T005] BEGIN — runs every gate and applies the allowances; one result per gate, nothing thrown
@@ -1069,24 +1147,29 @@ async function main() {
   // ─── Collect ────────────────────────────────────────────────────────────
   log('scan', c.yellow, 'Scanning kit files...');
   const files = await gatherKitFiles(sourceRoot);
-  log('scan', c.green, `${files.length} files staged`);
+  // [SCOPE 176 / T020] The original kit is the gathered list without the files only the wxCode Kit holds.
+  let kitFiles = files;
+  try {
+    kitFiles = withoutEditionOnlyFiles(files, readEditionManifest(manifestPath));
+  } catch { /* stageEdition reads the same manifest, reports this and stops the build */ }
+  log('scan', c.green, `${kitFiles.length} files staged`);
 
   // Gate BEFORE packing, and in --dry-run too — a dry run is how this is checked ahead of a
   // release, so it has to be able to fail.
-  // [SCOPE 176 / T001] The wxCode Kit is picked from the same list; `files` itself is not changed.
+  // [SCOPE 176 / T001] The wxCode Kit is picked from the gathered list; `files` itself is not changed.
   // [SCOPE 176 / T007] One report for the gates of both editions; a failure of any stops the build here.
-  const wxcodeFiles = stageEdition(files, manifestPath, runKitGates(files, sourceRoot));
+  const wxcodeFiles = stageEdition(files, manifestPath, runKitGates(kitFiles, sourceRoot));
 
   if (dryRun) {
     console.log('');
-    for (const { rel } of files) {
+    for (const { rel } of kitFiles) {
       console.log(`  ${col(c.dim, '+')}  ${rel}`);
     }
     console.log(`\n${col(c.yellow, '  Dry run — no archives created.')}\n`);
     process.exit(0);
   }
 
-  await writeReleaseFiles({ kit: files, 'kit-wxcode': wxcodeFiles }, outDir);
+  await writeReleaseFiles({ kit: kitFiles, 'kit-wxcode': wxcodeFiles }, outDir);
 
   // ─── Summary ─────────────────────────────────────────────────────────────
   console.log(`\n${col(c.bold, '  Release artifacts:')}`);

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import {
   gatherKitFiles, isUnderEntry, kitFileMode, parseBuildOptions, PROTECTED_SKILLS, readEditionManifest, selectEditionFiles,
 } from '../../scripts/build-release.mjs';
+import { MASKER, putMasker } from './wxcode-kit-masker-stand-in.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(REPO, 'scripts', 'build-release.mjs');
@@ -130,7 +131,8 @@ beforeAll(async () => {
   manifest = readEditionManifest(MANIFEST);
   realFiles = await gatherKitFiles();
   const have = new Set(realFiles.map((f) => f.rel));
-  for (const rel of ['index.js', 'stamp.js', 'zero-width.js', 'index.d.ts'].map((f) => `shared/watermark/dist/${f}`)) {
+  // The masker comes with the next sync from wxKanban.
+  for (const rel of [...['index.js', 'stamp.js', 'zero-width.js', 'index.d.ts'].map((f) => `shared/watermark/dist/${f}`), MASKER]) {
     if (!have.has(rel)) realFiles.push(standIn(rel));
   }
 });
@@ -317,12 +319,13 @@ describe('the build, run as a command on a stand-in tree', () => {
   it('prints each left-out entry with its file count and bytes, and writes nothing', () => {
     makeTree();
     put('wxkanban-agent/second.txt', '12345');
+    putMasker(put);
     // The stand-in pages hold none of the real text, so the real rewrites and allowances match nothing.
     const own = path.join(tmp, 'manifest.json');
     fs.writeFileSync(own, JSON.stringify({ ...manifest, rewrites: [], allowances: [] }));
     const { status, output } = dryRun('--manifest', own);
     expect(output).toContain('v9.9.9');
-    expect(output).toContain('-  wxkanban-agent  (2 files, 7 bytes)');
+    expect(output).toContain('-  wxkanban-agent  (3 files, 26 bytes)');
     for (const entry of manifest.leaveOut) expect(output).toContain(`-  ${entry}  (1 files, `);
     expect(output).toContain('files staged for the wxCode Kit');
     expect(status).toBe(0);
