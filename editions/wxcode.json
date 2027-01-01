@@ -24,12 +24,333 @@
     "_wxAI/skills/wxCreateTestPlan",
     "_wxAI/commands/wxDBAnalyze.md",
     "_wxAI/commands/wxCreateTestPlan.md",
+    "_wxAI/commands/sync-starter-kit.md",
     ".claude/commands/wxDBAnalyze.md",
     ".claude/commands/wxCreateTestPlan.md",
+    ".claude/commands/sync-starter-kit.md",
     ".claude/commands/preTest.md"
   ],
-  "rewrites": [],
-  "allowances": [],
+  "projectFiles": [
+    { "path": "package.json", "reason": "every Node project has its own; a page that names it means the project's file, not the kit's" },
+    { "path": "package-lock.json", "reason": "every Node project has its own; a page that names it means the project's file, not the kit's" }
+  ],
+  "rewrites": [
+    {
+      "name": "W1 connect, command pages",
+      "find": "Register it and restart: run `/wxAI-project-init` (writes `.mcp.json`) or\n>   `node scripts/init.mjs`, then restart your AI client and approve the `wxkanban` server\n>   (Claude Code: `/mcp`).",
+      "replace": "wxcode connects this project to wxKanban. Open the project in\n>   wxcode and sign in."
+    },
+    {
+      "name": "W6 sign in again, command pages",
+      "find": "a token/subscription problem; re-run\n>   `kit-configure` or renew at",
+      "replace": "a token/subscription problem; sign in\n>   again in wxcode, or renew at"
+    },
+    {
+      "name": "W1 W6 connect, wxConversion and wxG-O-D skills",
+      "find": "Register it and restart: run\n> `/wxAI-project-init` (writes `.mcp.json`) or `node scripts/init.mjs`, then restart your AI\n> client and approve the `wxkanban` server (Claude Code: `/mcp`). Only an explicit **401 /\n> subscription error** from the fetch is a token/subscription problem — re-run `kit-configure`\n> or renew at",
+      "replace": "wxcode connects this\n> project to wxKanban. Open the project in wxcode and sign in. Only an explicit **401 /\n> subscription error** from the fetch is a token/subscription problem — sign in again in wxcode,\n> or renew at"
+    },
+    {
+      "name": "W1 W6 connect, cwConversion skill",
+      "find": "Register it and restart: run `/wxAI-project-init`\n> (writes `.mcp.json`) or `node scripts/init.mjs`, then restart your AI client and approve the\n> `wxkanban` server (Claude Code: `/mcp`). Only an explicit **401 / subscription error** from the\n> fetch is a token/subscription problem — re-run `kit-configure` or renew at",
+      "replace": "wxcode connects this project to wxKanban. Open\n> the project in wxcode and sign in. Only an explicit **401 / subscription error** from the\n> fetch is a token/subscription problem — sign in again in wxcode, or renew at"
+    },
+    {
+      "name": "W1 W6 connect, vbConversion skill",
+      "find": "Run `/wxAI-project-init` (writes `.mcp.json`) or\n> `node scripts/init.mjs`, restart your AI client, approve the `wxkanban` server (Claude Code:\n> `/mcp`). Only an explicit **401 / subscription error** is a token problem — re-run `kit-configure`\n> or renew at",
+      "replace": "wxcode connects this project to wxKanban. Open\n> the project in wxcode and sign in. Only an explicit **401 / subscription error** is a token\n> problem — sign in again in wxcode, or renew at"
+    },
+    {
+      "name": "W1 W6 connect, vbConversionScope skill",
+      "find": "Run `/wxAI-project-init` (writes\n> `.mcp.json`) or `node scripts/init.mjs`, restart your AI client, approve the `wxkanban` server\n> (Claude Code: `/mcp`). Only an explicit **401 / subscription error** is a token/subscription\n> problem — re-run `kit-configure` or renew at",
+      "replace": "wxcode connects this project\n> to wxKanban. Open the project in wxcode and sign in. Only an explicit **401 / subscription\n> error** is a token/subscription problem — sign in again in wxcode, or renew at"
+    },
+    {
+      "name": "W1 connect, session start",
+      "find": "      1. Register it:  /wxAI-project-init  (writes .mcp.json)  — or  node scripts/init.mjs\n      2. Restart your AI client            (MCP servers connect only at startup)\n      3. Approve the `wxkanban` server     (Claude Code: run /mcp)\n",
+      "replace": "      wxcode connects this project to wxKanban. Open the project in wxcode and sign in.\n"
+    },
+    {
+      "name": "W6 sign in again, session start",
+      "find": "    re-run kit-configure or renew at",
+      "replace": "    sign in again in wxcode, or renew at"
+    },
+    {
+      "name": "W2 server entry, wxDesigner",
+      "find": "always; `scripts/init.mjs` writes it on project open.",
+      "replace": "always; wxcode writes the `wxkanban` server entry when it sets the project up."
+    },
+    {
+      "name": "W2 server entry, project init",
+      "find": "A fresh kit download already ships a **pre-filled `.mcp.json`** at the workspace root (injected by the download server), so the project is usually connected before you run anything. **`scripts/init.mjs` writes/refreshes it** — and runs automatically when VS Code opens the folder — after validating your token, reading the endpoint from `.wxai/project.json` `kit.mcpBaseUrl` (defaults to `https://mcp.wxperts.com`) and the token from `kit.apiToken` / `.env`. It also **gitignores `.mcp.json`**, because the file holds the token.",
+      "replace": "**wxcode writes the `wxkanban` server entry when it sets the project up**, so the project is usually connected before you run anything. The endpoint is `.wxai/project.json` `kit.mcpBaseUrl` (defaults to `https://mcp.wxperts.com`) and the token is `kit.apiToken` / `.env`. **Keep `.mcp.json` gitignored**, because the file holds the token."
+    },
+    {
+      "name": "W2 literal token, project init",
+      "find": "`scripts/init.mjs` inlines the literal token for you automatically;",
+      "replace": "wxcode writes the literal token for you;"
+    },
+    {
+      "name": "W3 kit updates, configured token",
+      "find": "for a project: scripts/upgrade-kit.mjs and\n// scripts/check-kit-version.mjs to call the server, kit:store-token and the upgrade to hand it to the\n// per-machine store the agent-run forwarder reads (token-store.mjs).",
+      "replace": "for a project: kit:store-token to hand it to\n// the per-machine store the agent-run forwarder reads (token-store.mjs). wxcode checks for and applies\n// kit updates."
+    },
+    {
+      "name": "W7 implement, model table",
+      "find": "| 5 Test plan | subagents for the drafting and the item bodies; the gates in the main session | Sonnet |",
+      "replace": "| 5 Test plan | skipped: not part of the wxCode Kit | none |"
+    },
+    {
+      "name": "W7 implement, which phases run",
+      "find": "Run Phases 4, 4b, 5 and 5b only when",
+      "replace": "Run Phases 4, 4b and 5b only when"
+    },
+    {
+      "name": "W7 implement, waiting line",
+      "find": "`Review, test plan and seed wait for the last task",
+      "replace": "`Review and seed wait for the last task"
+    },
+    {
+      "name": "W7 implement, scope lookup",
+      "find": "Determine the scope this spec implements (same lookup as\n  Phase 5).",
+      "replace": "Determine the scope this spec implements: read the spec's\n  `Implements SCOPE-NNN` line (or the scope whose `**Implemented By**` lists this spec), and fall back\n  to the spec number if no scope is found."
+    },
+    {
+      "name": "W7 implement, parity results",
+      "find": "- [ ] Carry confirmed regressions and dropped defaults into Phase 5 as test-plan input.",
+      "replace": "- [ ] Name confirmed regressions and dropped defaults in the report: the wxCode Kit files no test plan\n  that could carry them."
+    },
+    {
+      "name": "W7 implement, Phase 5",
+      "find": "### Phase 5: Create / Refresh the Test Plan (wxCreateTestPlan)\nAfter the review, create or refresh the **scope's** test plan so the implemented behavior has\nrequirement-traceable coverage. This is **advisory and non-blocking** — implement is already reported\ndone — and runs in **PLAN mode only** (it does not `--Execute`; running the signoff gates is a\nseparate, explicit user action).\n\n- [ ] Determine the **scope** this spec implements: read the spec's `Implements SCOPE-NNN` line (or the\n  scope whose `**Implemented By**` lists this spec). Fall back to the spec number if no scope is found.\n- [ ] Invoke the test-plan command with the scope as its parameter:\n  `/wxCreateTestPlan SCOPE-<n>` (requirement-driven — it derives items from the scope's spec `FR-###`,\n  runs the deterministic inventory + **database schema analysis**, and files the plan into wxKanban).\n  Load the methodology from the kit, not the server: read `_wxAI/skills/wxCreateTestPlan/SKILL.md` and\n  follow it (the hosted `wxcreatetestplan` prompt is only a pointer to that skill). Every helper brief\n  for this phase says the same.\n- [ ] Respect that command's own gates — it **stops at its Phase-2A coverage summary for approval**\n  before writing item bodies; do not auto-approve volume on the user's behalf.\n- [ ] Surface the coverage summary + schema-analysis referential-integrity score after the review\n  findings. Do **not** execute tests, mutate a database, or file 200 tasks without the user's go-ahead\n  at that command's manifest-confirm gate.\n- [ ] Split the work around those gates, because a subagent cannot stop to ask the user:\n  1. A subagent on Sonnet runs the command through its Phase-2A coverage summary — scope and DB\n     posture, adapter, inventory and the database schema analysis — and returns the summary and the\n     referential-integrity score. The schema analysis stays on Sonnet although it reads the schema:\n     it changes nothing.\n  2. The main session shows the coverage summary and holds the approval gate.\n  3. On approval, a subagent on Sonnet writes the item bodies, including the data-layer\n     constraint-gap analysis, and returns the manifest **without filing it**.\n  4. The main session holds the manifest-confirm gate and files the plan.\n",
+      "replace": "### Phase 5: Test plan (skipped in the wxCode Kit)\nThe wxCode Kit holds no test-plan command. Skip this phase, and do not imitate it.\n\n- [ ] Say in the report: `Phase 5 (test plan): skipped, the wxCode Kit does not include it.`\n"
+    },
+    {
+      "name": "W7 implement, why a seed",
+      "find": "A test plan describes what to verify; a **seed** is what makes verifying it possible. `/preTest`\nstands up a disposable target with structure only and **zero rows**, so",
+      "replace": "A **seed** is what makes verifying the scope possible. A disposable target has structure only and\n**zero rows**, so"
+    },
+    {
+      "name": "W7 implement, adapter already resolved",
+      "find": " Phase 5\n  will usually have resolved — or generated — it already; this resolves the same file.",
+      "replace": ""
+    },
+    {
+      "name": "W7 implement, ambiguous spec",
+      "find": "ambiguity is a *clarification* and belongs to `/wxCreateTestPlan`'s\n  findings path.",
+      "replace": "ambiguity is a *clarification* and belongs in the report\n  to the user."
+    },
+    {
+      "name": "W7 seed check, express adapter",
+      "find": "| How is it verified? | `node _wxAI/skills/wxPreTest/scripts/clone-guard.mjs --scope <n> --create`, then run the seed against that clone |",
+      "replace": "| How is it verified? | Run the seed against a `wxktest_` clone that already exists. The wxCode Kit holds no script that makes one: with no clone, do not run the seed, and report it as not verified |"
+    },
+    {
+      "name": "W8 wxBrainstorm, the question",
+      "find": "3. Ask once, in plain words, whether to check the database this sitting (§ 4). Default: no.",
+      "replace": "3. Do not offer a database check: the wxCode Kit holds no database analyzer (§ 4)."
+    },
+    {
+      "name": "W8 wxBrainstorm, analyzer table",
+      "find": "| wxDBAnalyze | read-only guard only (§ 4) | Only when the owner said yes to the database check |\n",
+      "replace": ""
+    },
+    {
+      "name": "W8 wxBrainstorm, model choice",
+      "find": "Pass `--touches database` for wxDBAnalyze and `--touches security` for compliance-scan. Both come\nout heavy, so they run on the session model.",
+      "replace": "Pass `--touches security` for compliance-scan. It comes out heavy, so it runs on the session model."
+    },
+    {
+      "name": "W8 wxBrainstorm, database check",
+      "find": "## 4. The database check, opt-in (FR-011, SOC 2 CC6.1)\n\n- Only when the owner said yes at § 1, and only for this sitting.\n- Run wxDBAnalyze through its read-only connection guard only (`/wxDBAnalyze`, or\n  `npm run db:analyze` where the app has it). **Never `--apply`, never `--dry-run`.** If the guard\n  refuses the connection, the database is \"not checked\" with that reason.\n- The subagent converts each wxDBAnalyze finding into the contract's input shape with only `rule`,\n  `table`, `column`, `count`, `message`, `list` and `confidence`. The helper keeps only those\n  names and counts and drops any `sample`, `values`, `rows` or `example` an analyzer returns.\n- What the real output holds (SPEC-156 T013, checked 2026-11-08 against a real production run's\n  report and snapshot dated 2026-08-02): table and column names, row counts, and lists of table names\n  in messages. No row values were found, and the helper's guard passes on both the report and its raw\n  snapshot. The stripping stays in place anyway.\n",
+      "replace": "## 4. The database check (not in the wxCode Kit)\n\n- The wxCode Kit holds no database analyzer. The database is \"not checked\", with that reason. Never\n  connect to a database in its place, and never pass `--db-checked`.\n"
+    },
+    {
+      "name": "W9 wxG-O-D description, implement",
+      "find": "and /implement (which runs /wxCreateTestPlan) under",
+      "replace": "and /implement under"
+    },
+    {
+      "name": "W9 wxG-O-D description, smoke test",
+      "find": "a smoke test (the full test plan is run overnight by /preTest --nightly once every scope's plan is filed), QA",
+      "replace": "a smoke test, QA"
+    },
+    {
+      "name": "W10 withheld reply",
+      "find": "the secret masker (wxkanban-agent/dist/redact.cjs) is missing, so the reply text was not posted. Ask the owner to build the kit.",
+      "replace": "the secret masker is not part of the wxCode Kit, so the reply text was not posted."
+    },
+    {
+      "name": "W11 package missing, render",
+      "find": "Install it with: npm install puppeteer",
+      "replace": "This step needs it in this project; the wxCode Kit does not install it."
+    },
+    {
+      "name": "W11 package missing, help video",
+      "find": "Playwright in this project: npm i -D playwright && npx playwright install chromium",
+      "replace": "Playwright and its Chromium browser in this project; the wxCode Kit does not install them"
+    },
+    {
+      "name": "W11 package missing, plan PDF",
+      "find": "Install it in this project:\\n` +\n      `    npm install ${pkgHint || spec}\\n` +",
+      "replace": "This step needs it in this project; the wxCode Kit does not install it.\\n` +"
+    },
+    {
+      "name": "W11 package missing, catalog PDF",
+      "find": "Install it in this project:\\n    npm install ${spec}\\n` +",
+      "replace": "This step needs it in this project; the wxCode Kit does not install it.\\n` +"
+    },
+    {
+      "name": "W11 package missing, banners",
+      "find": "Install it: npm install @resvg/resvg-js",
+      "replace": "This step needs it in this project; the wxCode Kit does not install it."
+    },
+    {
+      "name": "W11 package missing, feature import",
+      "find": "Install it: npm install ${spec}",
+      "replace": "This step needs it in this project; the wxCode Kit does not install it."
+    },
+    {
+      "name": "W12 related command, sync-cpl",
+      "find": "- `sync-starter-kit` — Sync project with starter kit\n",
+      "replace": ""
+    }
+  ],
+  "allowances": [
+    { "gate": "pages", "file": "_wxAI/commands/analyzecode.md", "allows": "wxkanban-agent/templates/skills/wxICA", "reason": "a note on where the skill is mirrored in the original kit; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/analyzecode.md", "allows": "wxkanban-agent/templates/skills/wxICA", "reason": "a note on where the skill is mirrored in the original kit; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/cwConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/cwConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/implement.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/implement.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/implement.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai.mjs", "reason": "the fence audit is a command of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/implement.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai.mjs", "reason": "the fence audit is a command of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/ref.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/ref.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/remote.md", "allows": "wxkanban-agent", "reason": "the handoff runs in the agent's folder; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/remote.md", "allows": "wxkanban-agent", "reason": "the handoff runs in the agent's folder; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/remote.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/transfer-to-agent.mjs", "reason": "the handoff is a script of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/remote.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/transfer-to-agent.mjs", "reason": "the handoff is a script of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/vbConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/vbConversion.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/wxAI-project-init.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai-mcp-stdio.mjs", "reason": "the proxy bridge is a script of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/wxAI-project-init.md", "allows": "wxkanban-agent/apps/command-gateway/bin/wxai-mcp-stdio.mjs", "reason": "the proxy bridge is a script of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/commands/wxDesigner.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/commands/wxDesigner.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/rules/agent-commands.md", "allows": "wxkanban-agent", "reason": "the command runs in the agent's folder; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/rules/agent-commands.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/agent-command.mjs", "reason": "the command writer is a script of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/rules/agent-commands.md", "allows": "wxkanban-agent/apps/remote-bridge/src/command-set.ts", "reason": "names the source of the agent's command list; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/rules/reference-first.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/rules/transfer.md", "allows": "wxkanban-agent", "reason": "the handoff runs in the agent's folder; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/rules/transfer.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/agent-command.mjs", "reason": "the command writer is a script of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/rules/transfer.md", "allows": "wxkanban-agent/apps/remote-bridge/bin/transfer-to-agent.mjs", "reason": "the handoff is a script of the agent; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/skills/cwConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/cwConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/skills/vbConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/vbConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/skills/wxConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/wxConversion/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/skills/wxDesigner/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/skills/wxDesigner/SKILL.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/skills/wxDesigner/references/page-md-format.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/skills/wxDesigner/references/page-md-format.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": ".claude/skills/wxBrainstorm/SKILL.md", "allows": "wxkanban-agent", "reason": "one name in a list of kit folders to skip in a project; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/test-sweep/SKILL.md", "allows": "wxkanban-agent/core", "reason": "an example of a source folder to sweep; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/routing/README.md", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/routing/forward-hook.mjs", "allows": "wxkanban-agent", "reason": "the hook's messages name the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/ref/hook-ref-first.mjs", "allows": "wxkanban-agent", "reason": "a pattern that recognizes the agent's command in a session; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/ref/lib/cli.mjs", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/ref/mcp-server.mjs", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/ref/ref.mjs", "allows": "wxkanban-agent", "reason": "names the agent's command line; wording comes from wxcode (W5)" },
+    { "gate": "pages", "file": "_wxAI/engine/restart.mjs", "allows": "wxkanban-agent", "reason": "a pattern that recognizes the agent's command in a session; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/research/orchestrator-kit-landscape-prd.md", "allows": "wxkanban-agent", "reason": "a research document that describes the original kit; wording comes from wxcode (W5)" },
+
+    { "gate": "pages", "file": "_wxAI/remote/session-feed-worker.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the agent's secret masker at run time and posts no text without it (Q8)" },
+    { "gate": "pages", "file": "_wxAI/remote/session-inbox-lib.mjs", "allows": "wxkanban-agent", "reason": "the script looks for the agent's secret masker at run time and withholds the reply without it (Q8)" },
+    { "gate": "pages", "file": "_wxAI/remote/session-inbox-lib.mjs", "allows": "wxkanban-agent/apps/remote-bridge/src/session-inbox.ts", "reason": "a source comment that names the agent's side of the protocol; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/remote/session-feed-hook.mjs", "allows": ".vscode/settings.json", "reason": "the project's own editor settings, not the kit's file" },
+    { "gate": "pages", "file": "_wxAI/askgate/route.mjs", "allows": "wxkanban-agent/apps", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/askgate/route.mjs", "allows": "wxkanban-agent/apps/remote-bridge/src/agent-mode.ts", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/kit/install-rescue-tokens.mjs", "allows": "wxkanban-agent/templates/skills", "reason": "a source comment on where the original kit keeps a copy; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/ref/lib/scrub.mjs", "allows": "wxkanban-agent/apps/remote-bridge/src/redact.ts", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/ref/lib/scrub.mjs", "allows": "wxkanban-agent/dist", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/ref/install-mcp.mjs", "allows": "scripts/init.mjs", "reason": "a source comment about the original kit's install; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/ref/install-mcp.mjs", "allows": "init.mjs", "reason": "a source comment about the original kit's install; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/ref/mcp-server.mjs", "allows": "scripts/init.mjs", "reason": "a source comment about the original kit's install; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/routing/token-store.mjs", "allows": "wxkanban-agent/core/orchestrator/kit-update-check.ts", "reason": "a source comment about the original kit; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/impact/lib/graph.mjs", "allows": "wxCreateTestPlan", "reason": "a source comment that lists who uses the graph; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/impact/lib/graph.mjs", "allows": "_wxAI/skills/wxCreateTestPlan/scripts/impact-graph.mjs", "reason": "a source comment on where the code came from; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxBrainstorm/scripts/analyze-findings.mjs", "allows": "wxDBAnalyze", "reason": "a source comment about a findings format; nothing to run" },
+
+    { "gate": "pages", "file": "_wxAI/adapters/README.md", "allows": "_wxAI/skills/wxCreateTestPlan/adapters", "reason": "a note on where the folder was before; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/adapters/README.md", "allows": "wxCreateTestPlan", "reason": "says which commands of the original kit read an adapter; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/adapters/README.md", "allows": "preTest", "reason": "says which commands read an adapter, and quotes a heading the validator looks for" },
+    { "gate": "pages", "file": "_wxAI/adapters/GENERATE.md", "allows": "wxCreateTestPlan", "reason": "says which commands of the original kit read an adapter; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/adapters/GENERATE.md", "allows": "preTest", "reason": "says which commands read an adapter, and quotes a heading the validator looks for" },
+    { "gate": "pages", "file": "_wxAI/adapters/dotnet-wpf.md", "allows": "preTest", "reason": "a heading the adapter validator looks for, and the note under it" },
+    { "gate": "pages", "file": "_wxAI/adapters/generate-adapter.mjs", "allows": "preTest", "reason": "the text of an adapter heading the validator looks for" },
+    { "gate": "pages", "file": "_wxAI/adapters/resolve-adapter.mjs", "allows": "wxCreateTestPlan", "reason": "a source comment that lists who resolves an adapter; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/adapters/resolve-adapter.mjs", "allows": "preTest", "reason": "a source comment that lists who resolves an adapter; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/adapters/validate-adapter.mjs", "allows": "preTest", "reason": "a validator message that says who reads the checked section" },
+    { "gate": "pages", "file": "_wxAI/adapters/wxkanban-express.md", "allows": "wxCreateTestPlan", "reason": "a note on which command the adapter was written for; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/adapters/wxkanban-express.md", "allows": "preTest", "reason": "a heading the adapter validator looks for, and the note under it" },
+    { "gate": "pages", "file": "_wxAI/adapters/wxkanban-express.md", "allows": "_wxAI/skills/wxCreateTestPlan/scripts/inventory-functions.mjs", "reason": "a section only the left-out test-plan command reads; the validator needs the section" },
+    { "gate": "pages", "file": "_wxAI/adapters/wxkanban-express.md", "allows": "_wxAI/skills/wxCreateTestPlan/scripts/schema-analyze.mjs", "reason": "a section only the left-out test-plan command reads; the validator needs the section" },
+    { "gate": "pages", "file": "_wxAI/adapters/wxkanban-express.md", "allows": "_wxAI/skills/wxCreateTestPlan/scripts/clone-test-schema.mjs", "reason": "a section only the left-out test commands read; the validator needs the section" },
+    { "gate": "pages", "file": "_wxAI/adapters/wxkanban-express.md", "allows": "_wxAI/skills/wxPreTest/scripts/clone-guard.mjs", "reason": "a section only the left-out test commands read; the validator needs the section" },
+
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "wxkanban-agent", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "bin/wxkanban-agent", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "bin/wxkanban-agent.cmd", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "shared/types", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "shared/preflight", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "tsconfig.wxdbanalyze.json", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "README_MAC_OS.md", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": ".vscode/settings.json", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": ".vscode/tasks.json", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "build-release.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "check-getting-started-sync.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "check-hardcoded-strings.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "check-kit-version.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "check-no-pg-in-kit.sh", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "check-schema-drift.ts", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "copy-repo-rules-to-project.js", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "init.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "install-cockpit-extension.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "kit-start.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "kit-status.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "kit-stop.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "orchestrator-health-check.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "setup-gateway.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+    { "gate": "pages", "file": ".claude/skills/wxG-O-D/scripts/inventory.mjs", "allows": "upgrade-kit.mjs", "reason": "one name in the list of kit files the code inventory skips; nothing to run" },
+
+    { "gate": "pages", "file": "_wxAI/commands/watermark.md", "allows": "shared/watermark/python/wxkanban_watermark.py", "reason": "a note on where the original Python copy is developed; nothing to run" },
+    { "gate": "pages", "file": ".claude/commands/watermark.md", "allows": "shared/watermark/python/wxkanban_watermark.py", "reason": "a note on where the original Python copy is developed; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/reference/feature-conventions.md", "allows": "shared/watermark/python/wxkanban_watermark.py", "reason": "a note on where the original Python copy is developed; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/wxConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/*", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": ".claude/wxConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/*", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/cwConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/*", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": ".claude/cwConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/*", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/vbConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/*", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": ".claude/vbConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/*", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/wxConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/zero-width.ts", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": ".claude/wxConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/zero-width.ts", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/cwConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/zero-width.ts", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": ".claude/cwConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/zero-width.ts", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/vbConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/zero-width.ts", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": ".claude/vbConversion/scripts/wxkanban_watermark.py", "allows": "shared/watermark/src/zero-width.ts", "reason": "a source comment on the file this one follows; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/wxConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
+    { "gate": "pages", "file": ".claude/wxConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/cwConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
+    { "gate": "pages", "file": ".claude/cwConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
+    { "gate": "pages", "file": "_wxAI/skills/vbConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
+    { "gate": "pages", "file": ".claude/vbConversion/scripts/test_wxconv_redact.py", "allows": "shared/watermark/python/test_wxkanban_watermark.py", "reason": "a source comment that names a like test; nothing to run" },
+
+    { "gate": "pages", "file": ".claude/skills/test-sweep/SKILL.md", "allows": "npm install", "reason": "about the project under test and its own packages, not the kit" },
+    { "gate": "pages", "file": ".claude/skills/test-sweep/references/harness-setup.md", "allows": "npm install", "reason": "about the project under test and its own packages, not the kit" },
+    { "gate": "pages", "file": ".claude/skills/test-sweep/scripts/inventory-functions.mjs", "allows": "npm install", "reason": "about the project under test and its own packages, not the kit" },
+    { "gate": "pages", "file": "_wxAI/reference/project-setup.md", "allows": "npm install", "reason": "the developer setup of the wxKanban application itself, not the kit" }
+  ],
   "limits": {
     "files": 600,
     "bytes": 6000000

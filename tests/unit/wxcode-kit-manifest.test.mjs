@@ -67,7 +67,10 @@ const DATABASE_SKILL_PATHS = [
   '.claude/commands/preTest.md',
 ];
 
-const CONVERSION_SKILLS = PROTECTED_SKILLS.filter((name) => name !== 'buildscope');
+// The pages whose only job is to update or re-install the kit (FR-006).
+const KIT_UPDATE_PAGES = ['_wxAI/commands/sync-starter-kit.md', '.claude/commands/sync-starter-kit.md'];
+
+const CONVERSION_SKILLS =PROTECTED_SKILLS.filter((name) => name !== 'buildscope');
 
 let realFiles;
 let manifest;
@@ -94,6 +97,7 @@ function put(rel, text = `${rel}\n`) {
 // [SCOPE 176 / T001] END
 
 // [SCOPE 176 / T001] BEGIN — a small source tree holding one file for every manifest entry
+// [SCOPE 176 / T006] MODIFIED-BY — holds the kit update pages
 function makeTree() {
   put('package.json', JSON.stringify({ name: 'stand-in', version: '9.9.9', scripts: {} }));
   for (const rel of [
@@ -102,7 +106,7 @@ function makeTree() {
     'scripts/init.mjs', 'scripts/install-scope-hooks.mjs', 'scripts/wxkanban-scope-hook.mjs', 'scripts/watermark.mjs',
     'scripts/wxaigit/gitbranch.sh', 'shared/watermark/package.json', 'shared/watermark/dist/index.js',
     'shared/watermark/dist/stamp.js', 'shared/watermark/dist/zero-width.js',
-    'shared/watermark/src/index.ts', '_wxAI/commands/buildscope.md', '.claude/commands/buildscope.md',
+    'shared/watermark/src/index.ts', '_wxAI/commands/buildscope.md', '.claude/commands/buildscope.md', ...KIT_UPDATE_PAGES,
     ...DATABASE_SKILL_PATHS.map((p) => (p.endsWith('.md') ? p : `${p}/SKILL.md`)),
     ...CONVERSION_SKILLS.flatMap((name) => [`.claude/${name}/SKILL.md`, `_wxAI/skills/${name}/SKILL.md`]),
   ]) {
@@ -195,7 +199,7 @@ describe('the edition manifest decides', () => {
 
 describe('what is left out and what is kept', () => {
   it('covers every path of wxcode\'s lists and of FR-003', () => {
-    const named = [...KIT_AGENT_PATHS, ...KIT_NEVER_WRITTEN, ...DATABASE_SKILL_PATHS];
+    const named = [...KIT_AGENT_PATHS, ...KIT_NEVER_WRITTEN, ...DATABASE_SKILL_PATHS, ...KIT_UPDATE_PAGES];
     // Each path also as a file, so one that is a build output or not in this checkout is tested too.
     const selected = selectedPaths([...realFiles, ...named.map(standIn)]);
     for (const entry of named) {
@@ -277,6 +281,7 @@ describe('the original kit', () => {
 
     const files = await gatherKitFiles(path.join(tmp, 'tree'));
     const expected = [
+      ...KIT_UPDATE_PAGES,
       '.claude/commands/buildscope.md', '.claude/commands/preTest.md', '.claude/commands/wxCreateTestPlan.md',
       '.claude/commands/wxDBAnalyze.md', '.claude/cwConversion/SKILL.md', '.claude/cwConversionScope/SKILL.md',
       '.claude/vbConversion/SKILL.md', '.claude/vbConversionScope/SKILL.md', '.claude/wxConversion/SKILL.md',
@@ -312,7 +317,10 @@ describe('the build, run as a command on a stand-in tree', () => {
   it('prints each left-out entry with its file count and bytes, and writes nothing', () => {
     makeTree();
     put('wxkanban-agent/second.txt', '12345');
-    const { status, output } = dryRun('--manifest', MANIFEST);
+    // The stand-in pages hold none of the real text, so the real rewrites and allowances match nothing.
+    const own = path.join(tmp, 'manifest.json');
+    fs.writeFileSync(own, JSON.stringify({ ...manifest, rewrites: [], allowances: [] }));
+    const { status, output } = dryRun('--manifest', own);
     expect(output).toContain('v9.9.9');
     expect(output).toContain('-  wxkanban-agent  (2 files, 7 bytes)');
     for (const entry of manifest.leaveOut) expect(output).toContain(`-  ${entry}  (1 files, `);

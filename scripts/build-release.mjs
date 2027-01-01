@@ -23,6 +23,7 @@
  * What the wxCode Kit holds is set by editions/wxcode.json, never by a list in this file (SPEC-176 FR-002).
  */
 
+import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, promises as fsp, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -245,9 +246,13 @@ export async function gatherKitFiles(sourceRoot = root) {
 //   keepFolders  folders kept whole, except for what leaveOut names
 //   keep         paths kept outside those folders; everything else outside them is left out
 //   leaveOut     paths left out, whatever keepFolders and keep say
+//   rewrites     wording the wxCode Kit changes: { name, find, replace }. `find` is literal text and may
+//                span lines; it is replaced in every kept text file, and only in the wxCode Kit's copy
 //   allowances   what a gate lets through: { gate, file, allows, reason }. `gate` is a name in
-//                EDITION_GATES, and `allows` is the finding's `what` (an import as written, an extension)
-//   rewrites, limits  read by the page and size gates
+//                EDITION_GATES, and `allows` is the finding's `what` (an import as written, an extension,
+//                a left-out path as written)
+//   projectFiles optional: { path, reason }, a left-out path that in a page means the project's own file
+//   limits       read by the size gate
 
 // The skills no kit edition may lose. This is a guard on the manifest, so it cannot live in the
 // manifest: an edit that drops a skill there would drop its guard in the same line.
@@ -259,6 +264,7 @@ export const PROTECTED_SKILLS = [
 
 // [SCOPE 176 / T001] BEGIN — reads and checks the shape of an edition manifest
 // [SCOPE 176 / T005] MODIFIED-BY — an allowance must name its gate, file, what it allows and a reason
+// [SCOPE 176 / T006] MODIFIED-BY — checks the rewrites and the project files
 export function readEditionManifest(manifestPath) {
   const fail = (what) => { throw new Error(`edition manifest ${manifestPath}: ${what}`); };
 
@@ -280,12 +286,23 @@ export function readEditionManifest(manifestPath) {
       if (!plain) fail(`"${part}" entry ${JSON.stringify(entry)} is not a plain path from the project root`);
     }
   }
-  for (const allowance of manifest.allowances) {
-    for (const field of ['gate', 'file', 'allows', 'reason']) {
-      if (typeof allowance?.[field] !== 'string' || !allowance[field].trim()) {
-        fail(`"allowances" entry ${JSON.stringify(allowance)} has no ${field}`);
+  if (!Array.isArray(manifest.projectFiles ?? [])) fail('"projectFiles" must be a list');
+  for (const [part, fields] of [
+    ['rewrites', ['name', 'find']],
+    ['allowances', ['gate', 'file', 'allows', 'reason']],
+    ['projectFiles', ['path', 'reason']],
+  ]) {
+    for (const entry of manifest[part] ?? []) {
+      for (const field of fields) {
+        if (typeof entry?.[field] !== 'string' || !entry[field].trim()) {
+          fail(`"${part}" entry ${JSON.stringify(entry)} has no ${field}`);
+        }
       }
     }
+  }
+  for (const { name, replace } of manifest.rewrites) {
+    // An empty text is allowed: it removes what was found.
+    if (typeof replace !== 'string') fail(`the rewrite "${name}" has no replace`);
   }
   for (const limit of ['files', 'bytes']) {
     if (!Number.isInteger(manifest.limits?.[limit]) || manifest.limits[limit] <= 0) {
@@ -367,16 +384,51 @@ export function selectEditionFiles(files, manifest) {
 }
 // [SCOPE 176 / T001] END
 
+// [SCOPE 176 / T006] BEGIN — applies the manifest's rewrites to the wxCode Kit's copy of its files
+// Returns new entries and changes no file and no entry it was given, so the original kit packs the
+// source. A rewritten entry carries its new content as `text`; whatever packs, measures or checks the
+// wxCode Kit must take `text` when it is there and the file on disk when it is not. Rules run in the
+// manifest's order. `problems` are sentences for the operator, one per rule that matched nothing.
+export function applyRewrites(selected, manifest) {
+  const unused = new Set(manifest.rewrites);
+  const files = manifest.rewrites.length === 0 ? selected : selected.map((file) => {
+    const bytes = readFileSync(file.full);
+    // Decoding anything else would change bytes no rule names.
+    if (!isUtf8(bytes)) return file;
+    const source = bytes.toString('utf8');
+    let text = source;
+    for (const rule of manifest.rewrites) {
+      const parts = text.split(rule.find);
+      if (parts.length === 1) continue;
+      unused.delete(rule);
+      text = parts.join(rule.replace);
+    }
+    return text === source ? file : { ...file, text };
+  });
+  return { files, problems: [...unused].map((rule) => `the rewrite "${rule.name}" matches nothing in any kept file`) };
+}
+// [SCOPE 176 / T006] END
+
+// [SCOPE 176 / T006] BEGIN — a kit file's text as its archive will hold it
+export function readKitText(file) {
+  return file.text ?? readFileSync(file.full, 'utf8');
+}
+// [SCOPE 176 / T006] END
+
 // [SCOPE 176 / T001] BEGIN — file count and unpacked bytes of a file list
+// [SCOPE 176 / T006] MODIFIED-BY — a rewritten file counts with its new size
 export function measureFiles(files) {
-  return { files: files.length, bytes: files.reduce((sum, f) => sum + statSync(f.full).size, 0) };
+  const sizeOf = (f) => (f.text === undefined ? statSync(f.full).size : Buffer.byteLength(f.text));
+  return { files: files.length, bytes: files.reduce((sum, f) => sum + sizeOf(f), 0) };
 }
 // [SCOPE 176 / T001] END
 
 // ─── The wxCode Kit's gates ───────────────────────────────────────────────────
-// A gate is { name, title, find }. `find(selected, manifest)` returns { checked, findings }: how many
-// files it read, and one finding { file, what, message } per failure. To add a gate, add it to
-// EDITION_GATES; allowances, the report and the stop are the same for all.
+// A gate is { name, title, find }. `find(selected, manifest, leftOut)` returns { checked, findings }:
+// how many files it read, and one finding { file, what, message } per failure, with a `line` where
+// there is one. `selected` holds the rewritten files, so a gate reads a file with readKitText and never
+// from disk; `leftOut` has selectEditionFiles' rows. To add a gate, add it to EDITION_GATES; allowances,
+// the report and the stop are the same for all.
 
 // [SCOPE 176 / T005] BEGIN — what each script loads, read by Node's own parser; runs in a child process
 // Sample source held as text must not count as an import, so no pattern decides alone. Static imports
@@ -429,12 +481,13 @@ function parseScripts(require) {
 // [SCOPE 176 / T005] BEGIN — gate: every kept script loads only Node built-ins and kept files
 // A dynamic import of a package passes: that is how a script uses an optional one. A dynamic import of
 // a relative path does not, because a file the kit itself should hold is never optional.
+// [SCOPE 176 / T006] MODIFIED-BY — reads the rewritten text
 export function findPackageImports(selected) {
   const scripts = selected.filter((f) => /\.(?:mjs|cjs|js)$/.test(f.rel));
   const run = spawnSync(process.execPath,
     ['--experimental-vm-modules', '--no-warnings', '-e', `(${parseScripts})(require)`],
     {
-      input: JSON.stringify(scripts.map((f) => ({ rel: f.rel, code: readFileSync(f.full, 'utf8') }))),
+      input: JSON.stringify(scripts.map((f) => ({ rel: f.rel, code: readKitText(f) }))),
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
       timeout: 60_000,
@@ -473,18 +526,77 @@ export function findTypeScriptFiles(selected) {
 }
 // [SCOPE 176 / T005] END
 
+// [SCOPE 176 / T006] BEGIN — one pattern for everything a page of the wxCode Kit may not name
+// All names come from the left-out rows, so a path left out later is looked for with no change here:
+//   - each left-out path. A left-out top-level folder is looked for by its files, because its bare name
+//     (`bin`) is an ordinary word; the agent's folder is the exception, as it is also the agent's command;
+//   - the bare name of a left-out script, when no kept file has that name;
+//   - the name of a left-out skill or command page.
+// The longest name comes first, so a path is reported and not a shorter name inside it.
+function pageNamePattern(selected, leftOut, projectFiles) {
+  const AGENT = 'wxkanban-agent';
+  const keptNames = new Set(selected.map((f) => path.posix.basename(f.rel)));
+  const names = new Set([AGENT]);
+  for (const { entry, files } of leftOut) {
+    const isFile = files.some((f) => f.rel === entry);
+    if (isFile || entry.includes('/')) names.add(entry);
+    else if (entry !== AGENT) for (const { rel } of files) names.add(rel);
+    const base = path.posix.basename(entry);
+    if (isFile && /(?<!\.d)\.(?:[cm]?[jt]s|sh)$/.test(base) && !keptNames.has(base)) names.add(base);
+    const called = entry.match(/(?:^|\/)(?:skills\/([^/]+)|commands\/([^/]+)\.md)$/);
+    if (called) names.add(called[1] ?? called[2]);
+  }
+  for (const own of projectFiles) names.delete(own);
+  const literal = [...names].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  // What follows a folder's name belongs to the path: an allowance names the whole path as written.
+  return new RegExp(`(?<![\\w-])(?:${literal.join('|')})(?![\\w-])(?:/[\\w@*-]+(?:\\.[\\w*-]+)*)*`, 'g');
+}
+// [SCOPE 176 / T006] END
+
+// [SCOPE 176 / T006] BEGIN — gate: no kept text file names what the wxCode Kit does not hold, or npm install
+export function findPageProblems(selected, manifest, leftOut = []) {
+  const projectFiles = (manifest.projectFiles ?? []).map((own) => own.path);
+  const missing = pageNamePattern(selected, leftOut, projectFiles);
+  // A wrapped line may carry a comment or quote mark between the two words.
+  const install = /(?<![\w-])npm\s+(?:(?:\/\/|[*#>])\s*)?(?:install|i|ci|add)(?![\w-])/gi;
+
+  const findings = [];
+  let checked = 0;
+  for (const file of selected) {
+    const text = readKitText(file);
+    if (text.includes('\0')) continue;
+    checked += 1;
+    const lineAt = (index) => text.slice(0, index).split('\n').length;
+    for (const hit of text.matchAll(missing)) {
+      findings.push({ file: file.rel, line: lineAt(hit.index), what: hit[0], message: `names ${hit[0]}, which the wxCode Kit does not hold` });
+    }
+    for (const hit of text.matchAll(install)) {
+      findings.push({ file: file.rel, line: lineAt(hit.index), what: 'npm install', message: `says "${hit[0].replace(/\s+/g, ' ')}", and the wxCode Kit needs no npm install` });
+    }
+  }
+  for (const own of projectFiles) {
+    if (!leftOut.some((row) => row.files.some((f) => f.rel === own))) {
+      findings.push({ file: 'the edition manifest', what: own, message: `"projectFiles" names ${own}, which is not a left-out file` });
+    }
+  }
+  return { checked, findings };
+}
+// [SCOPE 176 / T006] END
+
 export const EDITION_GATES = [
   { name: 'node-only', title: 'every script runs on Node alone', find: findPackageImports },
   { name: 'typescript', title: 'no TypeScript file', find: findTypeScriptFiles },
+  { name: 'pages', title: 'no page names what the kit does not hold', find: findPageProblems },
 ];
 
 // [SCOPE 176 / T005] BEGIN — runs every gate and applies the allowances; one result per gate, nothing thrown
 // An allowance that lets nothing through is a failure of its gate: left in, it would hide a later one.
-export function runEditionGates(selected, manifest, gates = EDITION_GATES) {
+// [SCOPE 176 / T006] MODIFIED-BY — gives each gate the left-out rows, and prints a finding's line
+export function runEditionGates(selected, manifest, gates = EDITION_GATES, leftOut = []) {
   const results = gates.map(({ name, title, find }) => {
     let found;
     try {
-      found = find(selected, manifest);
+      found = find(selected, manifest, leftOut);
     } catch (err) {
       return { name, title, checked: 0, allowed: 0, failures: [`the gate could not run: ${err.message}`] };
     }
@@ -492,7 +604,7 @@ export function runEditionGates(selected, manifest, gates = EDITION_GATES) {
     const own = manifest.allowances.filter((a) => a.gate === name);
     const isAllowed = (finding) => own.some((a) => a.file === finding.file && a.allows === finding.what);
     const refused = findings.filter((finding) => !isAllowed(finding));
-    const failures = refused.map((finding) => `${finding.file}: ${finding.message}`);
+    const failures = refused.map(({ file, line, message }) => `${file}${line ? `:${line}` : ''}: ${message}`);
     for (const { file, allows } of own) {
       if (!findings.some((finding) => finding.file === file && finding.what === allows)) {
         failures.push(`the allowance of "${allows}" in ${file} matches nothing`);
@@ -532,6 +644,7 @@ export function reportEditionGates(results) {
 
 // [SCOPE 176 / T001] BEGIN — selects the wxCode Kit, prints what is left out, and stops on a problem
 // [SCOPE 176 / T005] MODIFIED-BY — a manifest problem is reported with the results of the gates, in one list
+// [SCOPE 176 / T006] MODIFIED-BY — applies the rewrites; returns the rewritten files, which are what to pack
 export function stageEdition(files, manifestPath) {
   const manifest = readEditionManifest(manifestPath);
   const { selected, leftOut, problems } = selectEditionFiles(files, manifest);
@@ -541,13 +654,15 @@ export function stageEdition(files, manifestPath) {
     const size = measureFiles(row.files);
     process.stdout.write(`    ${col(c.dim, '-')}  ${row.entry}  (${size.files} files, ${size.bytes} bytes)\n`);
   }
-  const size = measureFiles(selected);
-  log('wxcode', c.cyan, `${size.files} files staged for the wxCode Kit, ${size.bytes} bytes`);
+  const rewritten = applyRewrites(selected, manifest);
+  const size = measureFiles(rewritten.files);
+  log('wxcode', c.cyan, `${size.files} files staged for the wxCode Kit, ${size.bytes} bytes, ${rewritten.files.filter((f) => f.text !== undefined).length} rewritten`);
   reportEditionGates([
     { name: 'manifest', title: 'the manifest fits the source tree', checked: files.length, allowed: 0, failures: problems },
-    ...runEditionGates(selected, manifest),
+    { name: 'rewrites', title: 'every rewrite matches a kept file', checked: manifest.rewrites.length, allowed: 0, failures: rewritten.problems },
+    ...runEditionGates(rewritten.files, manifest, EDITION_GATES, leftOut),
   ]);
-  return selected;
+  return rewritten.files;
 }
 // [SCOPE 176 / T001] END
 
