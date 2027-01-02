@@ -1,6 +1,6 @@
 {
   "name": "wxkanban",
-  "version": "1.7.128",
+  "version": "1.7.129",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -87,6 +87,7 @@
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-router-dom": "^7.14.0",
+    "semver": "^7.8.6",
     "stripe": "^22.0.0",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.2.2",
@@ -107,6 +108,7 @@
     "@types/nodemailer": "^8.0.0",
     "@types/papaparse": "^5.5.2",
     "@types/pdf-parse": "^1.1.5",
+    "@types/semver": "^7.8.0",
     "@types/tar": "^6.1.13",
     "@types/yauzl": "^2.10.3",
     "esbuild": "^0.28.1",

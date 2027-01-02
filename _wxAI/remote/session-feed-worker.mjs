@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // [SCOPE 155 / T002] BEGIN — session-feed worker (FR-002, SCOPE-132 Amendment G piece A)
+// [SCOPE 176 / T020] MODIFIED-BY — run: the masker beside this script comes first, then the agent's built one; a non-string result is dropped
 //
 // Started DETACHED by session-feed-hook.mjs, never inside the hook's own time budget. Reads the
 // Stop hook's transcript JSONL, takes the last assistant turn's text, masks it (first pass — a
@@ -56,16 +57,17 @@ function run(p) {
   if (!text) return;
   const truncated = text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS - 1)}…` : text;
 
-  const redactPath = join(p.root, 'wxkanban-agent', 'dist', 'redact.cjs');
-  let masked = truncated;
-  if (existsSync(redactPath)) {
-    try {
-      const { redactSecrets } = require(redactPath);
-      masked = redactSecrets(truncated).text;
-    } catch { /* masking must never block the feed; fall through unmasked below is worse, so drop instead */ return; }
-  } else {
-    return; // never write unmasked content when the masking bundle cannot be found
-  }
+  // Never write unmasked content: no masker, one that fails, or a result that is not text writes nothing.
+  const redactPath = [
+    join(p.root, '_wxAI', 'remote', 'redact.cjs'),
+    join(p.root, 'wxkanban-agent', 'dist', 'redact.cjs'),
+  ].find((path) => existsSync(path));
+  if (!redactPath) return;
+  let masked;
+  try {
+    masked = require(redactPath).redactSecrets(truncated).text;
+  } catch { return; }
+  if (typeof masked !== 'string') return;
 
   appendCapped(p.root, { ts: new Date().toISOString(), text: masked });
 }

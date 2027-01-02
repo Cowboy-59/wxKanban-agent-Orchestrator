@@ -326,6 +326,7 @@ function clearTakeLeftovers(dir, entries, waiting) {
 // [SCOPE 165 / T011] MODIFIED-BY — DQ-14: state says which path took the instruction
 // [SCOPE 165 / T031] MODIFIED-BY — DQ-33: one reply path (writeReply) shared by the Stop hook and the "Not run" backstop
 // [SCOPE 165 / T028] MODIFIED-BY — the masker missing or failing gives the withheld line, never raw text (mask, writeReply); takes remember their file (TAKEN)
+// [SCOPE 176 / T020] MODIFIED-BY — mask: the masker in _wxAI/remote comes first, then the agent's built one
 const NAME = /^(\d{13})-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INSTRUCTION_KEYS = ['version', 'id', 'text', 'senderUserId', 'senderName', 'created'];
@@ -554,12 +555,16 @@ export function deliveredRecord(i, sessionId) {
 const require = createRequire(import.meta.url);
 
 /**
- * Masks with the kit's own redactor when it is built; the agent masks again before posting.
+ * Masks with the first masker found: the one in _wxAI/remote (the wxCode Kit ships it), else the
+ * agent's built one. The agent masks again before posting.
  * T028: null when the masker is missing or fails to load or run: the caller must not post the raw text.
  */
 export function mask(root, text) {
-  const path = join(root, 'wxkanban-agent', 'dist', 'redact.cjs');
-  if (!existsSync(path)) return null;
+  const path = [
+    join(root, '_wxAI', 'remote', 'redact.cjs'),
+    join(root, 'wxkanban-agent', 'dist', 'redact.cjs'),
+  ].find((candidate) => existsSync(candidate));
+  if (!path) return null;
   try {
     const out = require(path).redactSecrets(text).text;
     return typeof out === 'string' ? out : null;
