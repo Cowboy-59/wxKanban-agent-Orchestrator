@@ -95,6 +95,21 @@ function bail(msg, exit = 1) {
   process.exit(exit);
 }
 
+// [SCOPE 176 / T003] BEGIN — refuse a wxCode Kit folder before anything is touched (FR-010)
+// No marker, or one that cannot be parsed, is not a wxCode Kit folder: the script goes on as before.
+function refuseWxCodeKitFolder() {
+  let marker;
+  try {
+    marker = JSON.parse(fs.readFileSync(path.join(root, '.wxkanban-project.json'), 'utf8'));
+  } catch {
+    return;
+  }
+  if (marker?.kitEdition !== 'wxcode') return;
+  process.stderr.write('[init] This folder holds the wxCode Kit: update it from wxcode, not with this script.\n');
+  process.exit(1);
+}
+// [SCOPE 176 / T003] END
+
 async function checkHostedMcp(baseUrl) {
   const url = `${baseUrl.replace(/\/$/, '')}/health`;
   console.log(`[init] hosted MCP /health  →  ${url}`);
@@ -521,6 +536,7 @@ function installContextEngineHooks({ spawn: run = spawnSync } = {}) {
 // [SCOPE 093 / T051] END
 
 async function main() {
+  refuseWxCodeKitFolder(); // [SCOPE 176 / T003]
   trustSystemCertificates();
   console.log('\nwxKanban kit — install\n──────────────────────');
 

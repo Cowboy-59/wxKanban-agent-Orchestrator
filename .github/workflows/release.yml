@@ -3,7 +3,7 @@ name: Release kit tarball
 # MANUAL ONLY — deliberately NOT `on: push: tags: v*`.
 #
 # The normal release path is wxKanban's `scripts/sync-to-orchestrator.mjs --release`,
-# which mirrors the kit, runs `scripts/build-release.mjs` here, uploads the four
+# which mirrors the kit, runs `scripts/build-release.mjs` here, uploads the eight
 # assets with `gh release create`, and then SHA-verifies the published artifacts
 # (SCOPE-086 FR-001).
 #
@@ -121,7 +121,8 @@ jobs:
             **Artifacts:**
             - `kit.tar.gz` — full kit bundle for Unix/Mac
             - `kit.zip` — full kit bundle for Windows (same contents, zip format)
-            - `kit.tar.gz.sha256` / `kit.zip.sha256` — SHA-256 checksums
+            - `kit-wxcode.tar.gz` / `kit-wxcode.zip` — the wxCode Kit, for a project that wxcode manages
+            - a `.sha256` file for each archive — SHA-256 checksums
 
             **Consumption:**
             wxKanban's `/api/kit/download` endpoint fetches the appropriate archive based on the client platform (or user preference), injects per-project credentials server-side, and streams to the user. Direct download of either artifact is also supported for manual installs.
@@ -132,3 +133,7 @@ jobs:
             releases/${{ inputs.version }}/kit.tar.gz.sha256
             releases/${{ inputs.version }}/kit.zip
             releases/${{ inputs.version }}/kit.zip.sha256
+            releases/${{ inputs.version }}/kit-wxcode.tar.gz
+            releases/${{ inputs.version }}/kit-wxcode.tar.gz.sha256
+            releases/${{ inputs.version }}/kit-wxcode.zip
+            releases/${{ inputs.version }}/kit-wxcode.zip.sha256

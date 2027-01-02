@@ -60,6 +60,21 @@ function die(msg) {
   process.exit(1);
 }
 
+// [SCOPE 176 / T003] BEGIN — refuse a wxCode Kit folder before anything is touched (FR-010)
+// No marker, or one that cannot be parsed, is not a wxCode Kit folder: the script goes on as before.
+function refuseWxCodeKitFolder() {
+  let marker;
+  try {
+    marker = JSON.parse(fs.readFileSync(path.join(root, '.wxkanban-project.json'), 'utf8'));
+  } catch {
+    return;
+  }
+  if (marker?.kitEdition !== 'wxcode') return;
+  process.stderr.write('[upgrade-kit] This folder holds the wxCode Kit: update it from wxcode, not with this script.\n');
+  process.exit(1);
+}
+// [SCOPE 176 / T003] END
+
 // Trust the OS certificate store in addition to Node's bundled CA list, so the
 // upgrade reaches wxKanban behind a corporate TLS-inspection proxy (Cisco
 // Secure Access, Zscaler, …) instead of failing the handshake and falling back
@@ -1201,6 +1216,7 @@ function runInit({ dryRun = false } = {}) {
 }
 
 async function main() {
+  refuseWxCodeKitFolder(); // [SCOPE 176 / T003]
   trustSystemCertificates();
   const args = process.argv.slice(2);
   const allowDowngrade = args.includes('--allow-downgrade');

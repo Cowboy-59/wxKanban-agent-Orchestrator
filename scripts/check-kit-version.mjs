@@ -5,8 +5,8 @@
  * Runs as a folderOpen task in .vscode/tasks.json. Compares the kit version
  * recorded in .wxkanban-project.json against the latest available release
  * (via wxKanban's /api/projects/:id/kit/latest-version endpoint). Prints an
- * up-to-date or upgrade-available notice. Always exits 0 — never blocks
- * workspace open.
+ * up-to-date or upgrade-available notice. Exits 0 — never blocks workspace
+ * open — except in a wxCode Kit folder, which it refuses (SPEC-176 FR-010).
  *
  * Usage:
  *   node scripts/check-kit-version.mjs
@@ -122,7 +122,23 @@ function trustSystemCertificates() {
   }
 }
 
+// [SCOPE 176 / T003] BEGIN — refuse a wxCode Kit folder before anything is touched (FR-010)
+// No marker, or one that cannot be parsed, is not a wxCode Kit folder: the script goes on as before.
+function refuseWxCodeKitFolder() {
+  let marker;
+  try {
+    marker = JSON.parse(fs.readFileSync(path.join(root, '.wxkanban-project.json'), 'utf8'));
+  } catch {
+    return;
+  }
+  if (marker?.kitEdition !== 'wxcode') return;
+  process.stderr.write('[check-kit-version] This folder holds the wxCode Kit: update it from wxcode, not with this script.\n');
+  process.exit(1);
+}
+// [SCOPE 176 / T003] END
+
 async function main() {
+  refuseWxCodeKitFolder(); // [SCOPE 176 / T003]
   trustSystemCertificates();
   const config = readProjectConfig();
   if (!config?.projectId) {
