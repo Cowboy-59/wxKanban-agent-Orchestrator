@@ -14,12 +14,13 @@ import {
   applyRewrites, findMaskerProblems, gatherKitFiles, readEditionManifest, readKitText, runEditionGates, selectEditionFiles,
   withoutEditionOnlyFiles,
 } from '../../scripts/build-release.mjs';
-import { MASKER, MASKER_SOURCE, maskerText, putMasker, SOURCE_TEXT } from './wxcode-kit-masker-stand-in.mjs';
+import { FEED, feedText, INBOX, inboxText, MASKER, MASKER_SOURCE, maskerText, putMasker, SOURCE_TEXT } from './wxcode-kit-masker-stand-in.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(REPO, 'scripts', 'build-release.mjs');
 const MANIFEST = path.join(REPO, 'editions', 'wxcode.json');
-const INBOX = '_wxAI/remote/session-inbox-lib.mjs';
+const AGENT_ONLY = [['wxkanban-agent', 'dist']];
+const ONLY_THERE = 'in a folder that holds the masker only at _wxAI/remote/redact.cjs';
 const SKILLS = ['wxConversion', 'cwConversion', 'vbConversion', 'wxConversionScope', 'cwConversionScope', 'vbConversionScope'];
 
 let tmp;
@@ -137,7 +138,7 @@ describe('a file only the wxCode Kit holds', () => {
 
 describe('the masker gate', () => {
   it('passes a masker that matches its source and works, whatever the line ends of the source', async () => {
-    expect(await maskerGate()).toMatchObject({ checked: 1, failures: [] });
+    expect(await maskerGate()).toMatchObject({ checked: 3, failures: [] });
     put(MASKER_SOURCE, SOURCE_TEXT.replace(/\n/g, '\r\n'));
     expect((await maskerGate()).failures).toEqual([]);
   });
@@ -172,6 +173,69 @@ describe('the masker gate', () => {
       const { status, output } = dryRun(change);
       expect(status).toBe(1);
       expect(output).toContain(`✗  ${MASKER}: the secret masker is not among the wxCode Kit's files\n`);
+      expect(output).toMatch(/release blocked — the wxCode Kit has \d failure\(s\) in: masker\n/);
+    }
+  });
+});
+
+// [SPEC 176 / T021] The gate runs the masker through the kit's own two session scripts.
+describe('the masker gate and the session scripts', () => {
+  it('passes scripts that look in _wxAI/remote first and at the agent\'s built masker second', async () => {
+    const both = [['_wxAI', 'remote'], ...AGENT_ONLY];
+    put(INBOX, inboxText(both));
+    put(FEED, feedText(both));
+    expect(await maskerGate()).toMatchObject({ checked: 3, failures: [] });
+  });
+
+  it.each([
+    ['the room reply looks only at the agent\'s built masker', () => put(INBOX, inboxText(AGENT_ONLY)), [`${INBOX}: its mask step answers no masked text ${ONLY_THERE}`]],
+    ['the session feed looks only at the agent\'s built masker', () => put(FEED, feedText(AGENT_ONLY)), [`${FEED}: it writes no masked line ${ONLY_THERE}`]],
+    ['both look only at the agent\'s built masker', () => { put(INBOX, inboxText(AGENT_ONLY)); put(FEED, feedText(AGENT_ONLY)); },
+      [`${INBOX}: its mask step answers no masked text ${ONLY_THERE}`, `${FEED}: it writes no masked line ${ONLY_THERE}`]],
+    ['the room reply does not parse', () => put(INBOX, 'export const = 1;\n'), [`${INBOX}: its mask step answers no masked text ${ONLY_THERE}`]],
+    ['the room reply has no mask step', () => put(INBOX, 'export const other = 1;\n'), [`${INBOX}: its mask step answers no masked text ${ONLY_THERE}`]],
+    ['the room reply answers the text as it came', () => put(INBOX, 'export const mask = (root, text) => text;\n'),
+      [`${INBOX}: its mask step answers no masked text ${ONLY_THERE}`]],
+    ['the session feed throws', () => put(FEED, 'throw new Error("broken");\n'), [`${FEED}: it writes no masked line ${ONLY_THERE}`]],
+    ['the session feed writes the text as it came', () => put(FEED, feedText().replace('require(path).redactSecrets(text).text', 'text')),
+      [`${FEED}: it writes no masked line ${ONLY_THERE}`]],
+    ['the room reply is not in the source tree', () => fs.rmSync(path.join(tree, INBOX)),
+      [`${INBOX}: it is not among the wxCode Kit's files, so its use of the masker cannot be checked`]],
+    ['the session feed is not in the source tree', () => fs.rmSync(path.join(tree, FEED)),
+      [`${FEED}: it is not among the wxCode Kit's files, so its use of the masker cannot be checked`]],
+  ])('fails and names the script when %s', async (_name, change, expected) => {
+    change();
+    expect((await maskerGate()).failures).toEqual(expected);
+  });
+
+  it('runs the text the wxCode Kit gets, with its rewrites', async () => {
+    put(INBOX, inboxText([['_wxAI', 'elsewhere']]));
+    const rewrites = [{ name: 'to the kit folder', find: '"elsewhere"', replace: '"remote"' }];
+    const manifest = readEditionManifest(writeManifest({ rewrites }));
+    const { selected, leftOut } = selectEditionFiles(await gatherKitFiles(tree), manifest);
+    const gate = [{ name: 'masker', title: 'masker', find: findMaskerProblems }];
+    expect(runEditionGates(selected, manifest, gate, leftOut)[0].failures).toHaveLength(1);
+    const { files, problems } = applyRewrites(selected, manifest);
+    expect(problems).toEqual([]);
+    expect(runEditionGates(files, manifest, gate, leftOut)[0].failures).toEqual([]);
+  });
+
+  it('leaves nothing behind in the temporary folder', async () => {
+    const before = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('wxcode-kit-masker-'));
+    await maskerGate();
+    put(FEED, feedText(AGENT_ONLY));
+    await maskerGate();
+    expect(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('wxcode-kit-masker-'))).toEqual(before);
+  });
+
+  it('stops the build, and no line of the manifest turns it off', () => {
+    // A folder name the page gate has no word on, so the masker gate is the one that stops the build.
+    put(INBOX, inboxText([['built', 'dist']]));
+    const allowances = ['redact.cjs', INBOX].map((allows) => ({ gate: 'masker', file: INBOX, allows, reason: 'for the test' }));
+    for (const change of [{}, { allowances }]) {
+      const { status, output } = dryRun(change);
+      expect(status).toBe(1);
+      expect(output).toContain(`✗  ${INBOX}: its mask step answers no masked text ${ONLY_THERE}\n`);
       expect(output).toMatch(/release blocked — the wxCode Kit has \d failure\(s\) in: masker\n/);
     }
   });

@@ -27,10 +27,14 @@
 import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, promises as fsp, readFileSync, realpathSync, statSync } from 'node:fs';
+import {
+  createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, promises as fsp, readFileSync, realpathSync, rmSync, statSync,
+  writeFileSync,
+} from 'node:fs';
 import { isBuiltin } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here  = path.dirname(fileURLToPath(import.meta.url));
 const root  = path.resolve(here, '..');
@@ -639,7 +643,60 @@ function runMasker(require) {
 }
 // [SCOPE 176 / T020] END
 
+// [SCOPE 176 / T021] BEGIN — runs the kit's two session scripts in a folder that holds the masker only at _wxAI/remote
+// Each script is the text the wxCode Kit gets, written to a temporary folder and run in a child process: the
+// room reply's mask step must answer masked text and the session feed must write a masked line. A script
+// that still looks for the masker somewhere else fails here, where it would withhold every reply in a wxcode folder.
+function findSessionScriptProblems(selected, maskerCode, madeUp) {
+  const INBOX = '_wxAI/remote/session-inbox-lib.mjs';
+  const FEED = '_wxAI/remote/session-feed-worker.mjs';
+  const ONLY_THERE = 'in a folder that holds the masker only at _wxAI/remote/redact.cjs';
+  const findings = [];
+  const inbox = selected.find((f) => f.rel === INBOX);
+  const feed = selected.find((f) => f.rel === FEED);
+  for (const [rel, file] of [[INBOX, inbox], [FEED, feed]]) {
+    if (!file) findings.push({ file: rel, message: 'it is not among the wxCode Kit\'s files, so its use of the masker cannot be checked' });
+  }
+  if (!inbox && !feed) return { checked: 0, findings };
+
+  const sample = `before ${madeUp} after`;
+  const isMasked = (text) => typeof text === 'string' && text.includes('[redacted]') && !text.includes(madeUp);
+  const root = mkdtempSync(path.join(os.tmpdir(), 'wxcode-kit-masker-'));
+  try {
+    const remote = path.join(root, '_wxAI', 'remote');
+    mkdirSync(remote, { recursive: true });
+    writeFileSync(path.join(remote, 'redact.cjs'), maskerCode);
+    if (inbox) {
+      const script = path.join(remote, 'session-inbox-lib.mjs');
+      writeFileSync(script, readKitText(inbox));
+      const call = 'import(process.argv[1]).then((lib) => process.stdout.write(JSON.stringify(lib.mask(process.argv[2], process.argv[3]) ?? null)))';
+      const run = spawnSync(process.execPath, ['--no-warnings', '-e', call, pathToFileURL(script).href, root, sample], {
+        encoding: 'utf8', timeout: 60_000, windowsHide: true,
+      });
+      let reply;
+      try { reply = JSON.parse(run.stdout); } catch { /* it wrote no result */ }
+      if (run.status !== 0 || !isMasked(reply)) findings.push({ file: INBOX, message: `its mask step answers no masked text ${ONLY_THERE}` });
+    }
+    if (feed) {
+      const script = path.join(remote, 'session-feed-worker.mjs');
+      writeFileSync(script, readKitText(feed));
+      const transcriptPath = path.join(root, 'transcript.jsonl');
+      writeFileSync(transcriptPath, `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: sample }] } })}\n`);
+      const payload = Buffer.from(JSON.stringify({ root, sessionId: 'gate', transcriptPath })).toString('base64');
+      spawnSync(process.execPath, ['--no-warnings', script, payload], { encoding: 'utf8', timeout: 60_000, windowsHide: true });
+      let line;
+      try { line = JSON.parse(readFileSync(path.join(root, '.wxai', 'session-feed.jsonl'), 'utf8').trim().split('\n').pop()).text; } catch { /* it wrote no line */ }
+      if (!isMasked(line)) findings.push({ file: FEED, message: `it writes no masked line ${ONLY_THERE}` });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+  return { checked: [inbox, feed].filter(Boolean).length, findings };
+}
+// [SCOPE 176 / T021] END
+
 // [SCOPE 176 / T020] BEGIN — gate: the wxCode Kit holds a masker that is built from this tree's source and works
+// [SCOPE 176 / T021] MODIFIED-BY — a masker that works is also run through the kit's two session scripts
 // Its name is fixed here and not read from the manifest, and a finding has no `what`, so no manifest edit
 // and no allowance can let a missing or broken masker through.
 export function findMaskerProblems(selected, manifest, leftOut = []) {
@@ -675,6 +732,10 @@ export function findMaskerProblems(selected, manifest, leftOut = []) {
     fail(`it does not load and run on Node alone (${run.error?.message ?? run.stderr.match(/^\w*Error.*$/m)?.[0] ?? `exit code ${run.status}`})`);
   } else if (typeof masked !== 'string' || !masked.includes('[redacted]') || masked.includes(madeUp)) {
     fail('its redactSecrets does not mask a made-up token');
+  } else {
+    // Only a masker that works on its own is worth running through the scripts: a broken one fails them too.
+    const scripts = findSessionScriptProblems(selected, code, madeUp);
+    return { checked: 1 + scripts.checked, findings: [...findings, ...scripts.findings] };
   }
   return { checked: 1, findings };
 }
@@ -685,7 +746,7 @@ export const EDITION_GATES = [
   { name: 'typescript', title: 'no TypeScript file', find: findTypeScriptFiles },
   { name: 'pages', title: 'no page names what the kit does not hold', find: findPageProblems },
   // [SCOPE 176 / T020]
-  { name: 'masker', title: 'the secret masker is there, matches its source and works', find: findMaskerProblems },
+  { name: 'masker', title: 'the secret masker is there, matches its source, works, and the session scripts use it', find: findMaskerProblems },
 ];
 
 // [SCOPE 176 / T005] BEGIN — runs every gate and applies the allowances; one result per gate, nothing thrown

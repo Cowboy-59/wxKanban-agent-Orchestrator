@@ -15,7 +15,7 @@ import {
   applyRewrites, findPackageImports, findPageProblems, gatherKitFiles, measureFiles, readEditionManifest, readKitText,
   reportEditionGates, runEditionGates, selectEditionFiles, stageEdition,
 } from '../../scripts/build-release.mjs';
-import { MASKER, putMasker } from './wxcode-kit-masker-stand-in.mjs';
+import { MASKER, putMasker, SESSION_SCRIPTS } from './wxcode-kit-masker-stand-in.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SCRIPT = path.join(REPO, 'scripts', 'build-release.mjs');
@@ -42,7 +42,7 @@ function manifestWith(change = {}) {
   return {
     edition: 'wxcode',
     keepFolders: ['.claude'],
-    keep: ['scripts/kept.mjs', MASKER],
+    keep: ['scripts/kept.mjs', MASKER, ...SESSION_SCRIPTS],
     leaveOut: ['.claude/skills/wxPreTest', '.claude/commands/preTest.md'],
     rewrites: [],
     allowances: [],

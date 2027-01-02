@@ -14,7 +14,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MASKER, MASKER_SOURCE, putMasker } from './wxcode-kit-masker-stand-in.mjs';
+import { MASKER, MASKER_SOURCE, putMasker, SESSION_SCRIPTS } from './wxcode-kit-masker-stand-in.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const ARCHIVES = ['kit.tar.gz', 'kit.zip', 'kit-wxcode.tar.gz', 'kit-wxcode.zip'];
@@ -36,7 +36,7 @@ const LEFT_OUT = [
 ];
 // The masker is the one kept file the original kit does not hold.
 const KEPT = [
-  MASKER,
+  MASKER, ...SESSION_SCRIPTS,
   'THIRD-PARTY-NOTICES.md', 'wxAIGit', 'wxAIGit.cmd', '.husky/post-checkout', '.husky/post-merge', 'scripts/install-scope-hooks.mjs',
   'scripts/wxkanban-scope-hook.mjs', 'scripts/watermark.mjs', 'scripts/wxaigit/gitbranch.sh', 'shared/watermark/package.json',
   'shared/watermark/dist/index.js', 'shared/watermark/dist/stamp.js', 'shared/watermark/dist/zero-width.js',
